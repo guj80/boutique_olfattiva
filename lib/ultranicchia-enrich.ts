@@ -8,7 +8,6 @@ export interface EnrichedPerfumeData {
   note_testa: string | null;
   note_cuore: string | null;
   note_fondo: string | null;
-  note_lineari?: string | null;
   naso: string | null;
   famiglia_originale: string | null;
 }
@@ -21,7 +20,6 @@ function isEnrichedData(data: unknown): data is EnrichedPerfumeData {
     ok(d.note_testa) &&
     ok(d.note_cuore) &&
     ok(d.note_fondo) &&
-    ok(d.note_lineari) &&
     ok(d.naso) &&
     ok(d.famiglia_originale)
   );
@@ -90,12 +88,15 @@ ${webData.contextText.slice(0, 5500)}
 ---
 
 REGOLE TASSATIVE:
-1. PIRAMIDE DIVISA: se il testo divide le note in Testa, Cuore e Fondo, compilali in "note_testa", "note_cuore", "note_fondo" (in italiano, separate da virgola) e lascia "note_lineari": null.
-2. PIRAMIDE LINEARE (IMPORTANTE): se il testo elenca le note senza dividerle in strati (es. "La fragranza contiene note di Miele, Tabacco, Oud..." o "Notes include..."), estraile TUTTE in "note_lineari" (in italiano, separate da virgola) e lascia null i 3 strati.
-3. Estrai "naso" (profumiere, es. "Pedro García") e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
-4. NON inventare nulla e ignora note di altri profumi correlati presenti nella pagina.
+1. PIRAMIDE DIVISA: se il testo divide già le note in Testa, Cuore e Fondo, rispetta esattamente quella divisione (in italiano, separate da virgola).
+2. PIRAMIDE LINEARE (IMPORTANTE): se il testo elenca le note senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Ciliegia nera, Tabacco, Cognac, Zafferano, Muschio, Muschio Vegetale e Legno di Agar (Oud)"), NON lasciare vuoti i campi: prendi ESATTAMENTE quelle note (senza inventarne o aggiungerne nessuna) e distribuiscile nei 3 strati secondo la volatilità in profumeria:
+   - note_testa: agrumi, frutti, note fresche/verdi/acquatiche/alcoliche, spezie leggere.
+   - note_cuore: fiori, miele, cera d'api, tabacco, erbe aromatiche, spezie calde, note gourmand.
+   - note_fondo: legni (oud, sandalo, cedro), muschi, resine, ambra, vaniglia, cuoio, incenso, muschio vegetale.
+3. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
+4. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati presenti nella pagina.
 5. Rispondi SOLO con JSON valido:
-{"note_testa": null, "note_cuore": null, "note_fondo": null, "note_lineari": null, "naso": null, "famiglia_originale": null}`;
+{"note_testa": null, "note_cuore": null, "note_fondo": null, "naso": null, "famiglia_originale": null}`;
 
   const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
     jsonMode: true,
@@ -118,15 +119,10 @@ REGOLE TASSATIVE:
   const noteTesta = cleanField(aiResult.data.note_testa);
   const noteCuore = cleanField(aiResult.data.note_cuore);
   const noteFondo = cleanField(aiResult.data.note_fondo);
-  const noteLineari = cleanField(aiResult.data.note_lineari);
-
-  // Se la fragranza ha una composizione lineare (senza piramide), salva l'elenco in note_cuore
-  const hasPyramid = Boolean(noteTesta || noteCuore || noteFondo);
-  const finalCuore = noteCuore || (!hasPyramid && noteLineari ? noteLineari : null);
 
   const normalized: EnrichedPerfumeData = {
     note_testa: noteTesta ? formatPerfumeNote(noteTesta) : null,
-    note_cuore: finalCuore ? formatPerfumeNote(finalCuore) : null,
+    note_cuore: noteCuore ? formatPerfumeNote(noteCuore) : null,
     note_fondo: noteFondo ? formatPerfumeNote(noteFondo) : null,
     naso: cleanField(aiResult.data.naso),
     famiglia_originale:
