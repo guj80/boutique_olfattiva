@@ -93,6 +93,7 @@ IDENTIFICAZIONE E CONCENTRAZIONI
 
 DATI
 - Note: in italiano, ingredienti singoli separati da virgola, senza "note di" e senza ripetizioni.
+- PIRAMIDE LINEARE: se la fonte elenca le note in un unico elenco senza dividerle in Testa, Cuore e Fondo, NON lasciare vuoti i campi: prendi esattamente quelle note (senza inventarne altre) e distribuiscile nei 3 strati per volatilità (agrumi/frutti/freschi/alcolici in note_testa; fiori/miele/tabacco/spezie calde in note_cuore; legni/oud/muschi/resine/cuoio/vaniglia in note_fondo), senza ripetere la stessa nota in due strati.
 - "famiglia_olfattiva": UNA parola tra Agrumata, Aromatica, Marina, Floreale, Fruttata, Verde, Speziata, Legnosa, Ambrata, Gourmand, Cuoiata, Muschiata.
 - "prezzo_stimato_euro": lascia SEMPRE "" a meno che il prezzo esatto in euro non sia scritto esplicitamente nel tag <pagina>.
 - "formato_ml": il formato standard principale della Maison in ml se noto dalle fonti, altrimenti null.
