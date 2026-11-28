@@ -148,7 +148,7 @@ REGOLE TASSATIVE:
     naso: normalized.naso,
     famiglia_originale: normalized.famiglia_originale,
     dati_completi: hasFullPyramid,
-    stato: hasAnyNote ? 'ready' : 'needs_review',
+    stato: hasAnyNote ? 'pending' : 'needs_review',
     motivo_review: hasAnyNote ? [] : ['note_non_trovate_in_fonte'],
     fonte_dettagli: [
       {
