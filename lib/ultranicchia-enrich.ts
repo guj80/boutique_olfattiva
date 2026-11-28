@@ -1,6 +1,6 @@
 // lib/ultranicchia-enrich.ts
 import { callAIWithFallback } from '@/lib/gemini-engine';
-import { tavilySearch } from '@/lib/web-search';
+import { tavilySearch, tavilyExtract } from '@/lib/web-search';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { normalizeFamily } from '@/lib/families';
 
@@ -30,6 +30,53 @@ function cleanField(v: string | null | undefined): string | null {
   const trimmed = v.replace(/\s+/g, ' ').trim();
   if (!trimmed || /^(null|n\/a|n\/d|sconosciuto|unknown|-)$/i.test(trimmed)) return null;
   return trimmed;
+}
+
+function foldKey(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function splitAndFormatNotes(raw: string | null | undefined): string[] {
+  const cleaned = cleanField(raw);
+  if (!cleaned) return [];
+  return formatPerfumeNote(cleaned)
+    .split(',')
+    .map((n) => n.trim())
+    .filter((n) => n.length >= 2);
+}
+
+/**
+ * Garantisce che nessuna nota compaia in più di uno strato (Testa, Cuore, Fondo).
+ */
+function deduplicatePyramid(
+  rawTesta: string | null | undefined,
+  rawCuore: string | null | undefined,
+  rawFondo: string | null | undefined
+): { note_testa: string | null; note_cuore: string | null; note_fondo: string | null } {
+  const seen = new Set<string>();
+
+  const filterLayer = (raw: string | null | undefined): string | null => {
+    const unique: string[] = [];
+    for (const note of splitAndFormatNotes(raw)) {
+      const key = foldKey(note);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(note);
+    }
+    return unique.length > 0 ? unique.join(', ') : null;
+  };
+
+  const note_testa = filterLayer(rawTesta);
+  const note_cuore = filterLayer(rawCuore);
+  const note_fondo = filterLayer(rawFondo);
+
+  return { note_testa, note_cuore, note_fondo };
 }
 
 export async function enrichStagingPerfume(
@@ -66,7 +113,7 @@ export async function enrichStagingPerfume(
     ).catch(() => null);
   }
 
-  if (!webData || webData.results.length === 0 || !webData.contextText?.trim()) {
+  if (!webData || webData.results.length === 0) {
     return {
       status: 'not_found',
       updatePayload: {
@@ -77,6 +124,29 @@ export async function enrichStagingPerfume(
   }
 
   const fonteUrl = webData.results[0].url;
+  let contextText = webData.contextText?.trim() || '';
+
+  // 3. Lettura reale della pagina se lo snippet non contiene abbastanza testo o note
+  const looksLikeHasNotes =
+    /(note di|top notes|heart notes|base notes|contiene note|accordi|pyramid)/i.test(contextText);
+
+  if (fonteUrl && (!looksLikeHasNotes || contextText.length < 600)) {
+    const extractedPage = await tavilyExtract(fonteUrl, 6000).catch(() => null);
+    if (extractedPage && extractedPage.trim().length > 150) {
+      contextText = `${extractedPage.trim()}\n\n${contextText}`;
+    }
+  }
+
+  if (!contextText) {
+    return {
+      status: 'not_found',
+      updatePayload: {
+        stato: 'needs_review',
+        motivo_review: ['nessuna_fonte_trovata'],
+      },
+    };
+  }
+
   const prompt = `Sei un catalogatore tecnico di profumeria ultra-nicchia.
 Estrai i dati tecnici SOLO per questo profumo:
 Brand: "${brand}"
@@ -84,18 +154,19 @@ Nome: "${nome}"
 
 Testo web:
 ---
-${webData.contextText.slice(0, 5500)}
+${contextText.slice(0, 6500)}
 ---
 
 REGOLE TASSATIVE:
 1. PIRAMIDE DIVISA: se il testo divide già le note in Testa, Cuore e Fondo, rispetta esattamente quella divisione (in italiano, separate da virgola).
-2. PIRAMIDE LINEARE (IMPORTANTE): se il testo elenca le note senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Ciliegia nera, Tabacco, Cognac, Zafferano, Muschio, Muschio Vegetale e Legno di Agar (Oud)"), NON lasciare vuoti i campi: prendi ESATTAMENTE quelle note (senza inventarne o aggiungerne nessuna) e distribuiscile nei 3 strati secondo la volatilità in profumeria:
+2. PIRAMIDE LINEARE: se il testo elenca le note senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Ciliegia nera, Tabacco..."), prendi ESATTAMENTE quelle note (senza inventarne nessuna) e distribuiscile nei 3 strati per volatilità:
    - note_testa: agrumi, frutti, note fresche/verdi/acquatiche/alcoliche, spezie leggere.
    - note_cuore: fiori, miele, cera d'api, tabacco, erbe aromatiche, spezie calde, note gourmand.
    - note_fondo: legni (oud, sandalo, cedro), muschi, resine, ambra, vaniglia, cuoio, incenso, muschio vegetale.
-3. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
-4. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati presenti nella pagina.
-5. Rispondi SOLO con JSON valido:
+3. ZERO DUPLICATI: ogni ingrediente deve comparire in UN SOLO strato. Non ripetere mai la stessa nota in Testa, Cuore e Fondo.
+4. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
+5. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati presenti nella pagina.
+6. Rispondi SOLO con JSON valido:
 {"note_testa": null, "note_cuore": null, "note_fondo": null, "naso": null, "famiglia_originale": null}`;
 
   const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
@@ -116,14 +187,16 @@ REGOLE TASSATIVE:
     };
   }
 
-  const noteTesta = cleanField(aiResult.data.note_testa);
-  const noteCuore = cleanField(aiResult.data.note_cuore);
-  const noteFondo = cleanField(aiResult.data.note_fondo);
+  const deduped = deduplicatePyramid(
+    aiResult.data.note_testa,
+    aiResult.data.note_cuore,
+    aiResult.data.note_fondo
+  );
 
   const normalized: EnrichedPerfumeData = {
-    note_testa: noteTesta ? formatPerfumeNote(noteTesta) : null,
-    note_cuore: noteCuore ? formatPerfumeNote(noteCuore) : null,
-    note_fondo: noteFondo ? formatPerfumeNote(noteFondo) : null,
+    note_testa: deduped.note_testa,
+    note_cuore: deduped.note_cuore,
+    note_fondo: deduped.note_fondo,
     naso: cleanField(aiResult.data.naso),
     famiglia_originale:
       normalizeFamily(cleanField(aiResult.data.famiglia_originale)) ||
