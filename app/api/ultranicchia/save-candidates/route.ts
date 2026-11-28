@@ -1,4 +1,4 @@
-// app/api/ultranicicchia/save-candidates/route.ts
+// app/api/ultranicchia/save-candidates/route.ts
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/api-auth';
 import { createClient } from '@supabase/supabase-js';
@@ -33,12 +33,13 @@ export async function POST(req: Request) {
       process.env.SUPABASE_SERVICE_ROLE_KEY || ''
     );
 
-    // Controlla duplicati già presenti in staging o nel catalogo globale
+    // Controlla duplicati solo tra le bozze attive o già nel catalogo globale
     const [existingStaging, existingGlobal] = await Promise.all([
       supabaseAdmin
         .from('profumi_staging')
         .select('nome')
-        .ilike('brand_canonico', cleanBrand),
+        .ilike('brand_canonico', cleanBrand)
+        .in('stato', ['pending', 'ready', 'needs_review', 'approved']),
       supabaseAdmin
         .from('ultranicchia_import')
         .select('nome')
