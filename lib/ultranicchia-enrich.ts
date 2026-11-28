@@ -137,6 +137,9 @@ REGOLE TASSATIVE:
   const hasAnyNote = Boolean(
     normalized.note_testa || normalized.note_cuore || normalized.note_fondo
   );
+  const hasFullPyramid = Boolean(
+    normalized.note_testa && normalized.note_cuore && normalized.note_fondo
+  );
 
   const updatePayload: Record<string, any> = {
     note_testa: normalized.note_testa,
@@ -144,7 +147,7 @@ REGOLE TASSATIVE:
     note_fondo: normalized.note_fondo,
     naso: normalized.naso,
     famiglia_originale: normalized.famiglia_originale,
-    dati_completi: hasAnyNote,
+    dati_completi: hasFullPyramid,
     stato: hasAnyNote ? 'ready' : 'needs_review',
     motivo_review: hasAnyNote ? [] : ['note_non_trovate_in_fonte'],
     fonte_dettagli: [
