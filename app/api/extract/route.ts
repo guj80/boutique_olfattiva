@@ -994,8 +994,6 @@ export async function POST(req: Request) {
         (body.fromCatalogPick === true ||
           dbSourceTable === 'ultranicchia' ||
           filledLayersCount === 3)
-      ) {
-      ) {
         const cleanB = dbText(dbRecord.brand);
         const cleanN = stripBrandFromName(dbText(dbRecord.name), cleanB);
         const normT = cleanNotes(dbRecord.top_notes);
