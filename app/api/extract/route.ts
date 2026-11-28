@@ -990,10 +990,6 @@ export async function POST(req: Request) {
         dbRecord &&
         dbRecord.brand &&
         dbRecord.name &&
-       if (
-        dbRecord &&
-        dbRecord.brand &&
-        dbRecord.name &&
         (filledLayersCount >= 2 || (dbSourceTable === 'ultranicchia' && filledLayersCount >= 1)) &&
         (body.fromCatalogPick === true ||
           dbSourceTable === 'ultranicchia' ||
