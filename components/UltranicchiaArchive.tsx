@@ -12,9 +12,12 @@ import {
   Loader2,
   RefreshCw,
   Sliders,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { supabase, type Profumo } from '@/lib/supabase';
 import { normalizeFamily } from '@/lib/families';
+import { apiFetch } from '@/lib/api-fetch';
 import { useAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
 import { processBottleImage, uploadProcessedBottle } from '@/lib/bottle-pipeline';
@@ -43,11 +46,30 @@ interface MaisonGroup {
   initial: string;
 }
 
+interface BatchBottleProgress {
+  current: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  activeLabel: string;
+  stopping: boolean;
+}
+
 interface UltranicchiaArchiveProps {
   onOpenDetail: (profumo: Profumo) => void;
 }
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
+function foldName(s: string): string {
+  return (s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function getInitialLetter(brand: string): string {
   const clean = (brand || '')
@@ -83,6 +105,13 @@ export default function UltranicchiaArchive({
   const [sortMode, setSortMode] = useState<'az' | 'recent'>('az');
   const [selectedLetter, setSelectedLetter] = useState<string | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string | null>(null);
+
+  // Batch boccette da pagina brand Parfumo -> scontorno PNG -> Supabase Storage
+  const [parfumoBatchOpen, setParfumoBatchOpen] = useState(false);
+  const [parfumoBrandUrl, setParfumoBrandUrl] = useState('');
+  const [fetchingParfumoList, setFetchingParfumoList] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<BatchBottleProgress | null>(null);
+  const stopBatchRef = useRef(false);
 
   // Studio Flacone inline per singola creazione
   const [bottleRowId, setBottleRowId] = useState<string | null>(null);
@@ -128,6 +157,26 @@ export default function UltranicchiaArchive({
       clearTimeout(timer);
     };
   }, [rawBottleSource, tolerance, showToast]);
+
+  // Supporto incolla immagine (Ctrl+V) quando lo Studio Flacone inline è aperto
+  useEffect(() => {
+    if (!bottleRowId) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith('image/')) {
+          const file = items[i].getAsFile();
+          if (file) {
+            setRawBottleSource(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [bottleRowId]);
 
   async function fetchArchive() {
     setLoading(true);
@@ -221,6 +270,33 @@ export default function UltranicchiaArchive({
     setTolerance(36);
   }
 
+  async function persistBottleForRow(row: UltraArchiveRow, blob: Blob): Promise<string> {
+    const publicUrl = await uploadProcessedBottle(blob, row.brand, row.nome);
+
+    const { error: ultraErr } = await supabase
+      .from('ultranicchia_import')
+      .update({ immagine_url: publicUrl })
+      .eq('id', row.id);
+
+    if (ultraErr) throw ultraErr;
+
+    // Aggiorna public.profumi solo se la scheda non ha già un flacone personalizzato
+    await supabase
+      .from('profumi')
+      .update({ url_foto_vetrina: publicUrl })
+      .ilike('brand', row.brand)
+      .ilike('nome', row.nome)
+      .is('url_foto_vetrina', null);
+
+    setRows((prev) =>
+      prev.map((item) =>
+        item.id === row.id ? { ...item, immagine_url: publicUrl } : item
+      )
+    );
+
+    return publicUrl;
+  }
+
   async function handleSaveBottle(row: UltraArchiveRow) {
     if (!processedBlob) return;
     setSavingBottle(true);
@@ -238,7 +314,7 @@ export default function UltranicchiaArchive({
 
       if (ultraErr) throw ultraErr;
 
-      // Sincronizza anche eventuale scheda già salvata in Collezione / Radar
+      // Salvataggio manuale: aggiorna sempre anche public.profumi
       await supabase
         .from('profumi')
         .update({ url_foto_vetrina: publicUrl })
@@ -256,6 +332,138 @@ export default function UltranicchiaArchive({
       showToast(err?.message || 'Errore salvataggio flacone.', 'error');
     } finally {
       setSavingBottle(false);
+    }
+  }
+
+  function handleStopBatch() {
+    stopBatchRef.current = true;
+    setBatchProgress((prev) => (prev ? { ...prev, stopping: true } : prev));
+  }
+
+  async function handleRunParfumoBatch() {
+    if (!activeGroup || fetchingParfumoList || batchProgress) return;
+
+    setFetchingParfumoList(true);
+    stopBatchRef.current = false;
+
+    try {
+      const res = await apiFetch('/api/ultranicchia/parfumo-bottles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brand: activeGroup.brand,
+          url: parfumoBrandUrl.trim() || undefined,
+        }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || 'Impossibile leggere le boccette da Parfumo.');
+      }
+
+      const candidates: Array<{ name: string; imageUrl: string }> = Array.isArray(
+        data?.candidates
+      )
+        ? data.candidates
+        : [];
+
+      // Abbina solo le creazioni della Maison prive di flacone
+      const missingBottleRows = activeGroup.items.filter(
+        (r) => !r.immagine_url || !r.immagine_url.trim()
+      );
+
+      if (missingBottleRows.length === 0) {
+        showToast('Tutte le creazioni di questa Maison hanno già un flacone.');
+        setParfumoBatchOpen(false);
+        return;
+      }
+
+      const queue: Array<{ row: UltraArchiveRow; imageUrl: string }> = [];
+      for (const row of missingBottleRows) {
+        const targetFold = foldName(row.nome);
+        if (!targetFold) continue;
+
+        const exact = candidates.find((c) => foldName(c.name) === targetFold);
+        const partial =
+          exact ||
+          candidates.find((c) => {
+            const cf = foldName(c.name);
+            return cf.length >= 3 && (cf.includes(targetFold) || targetFold.includes(cf));
+          });
+
+        if (partial) {
+          queue.push({ row, imageUrl: partial.imageUrl });
+        }
+      }
+
+      if (queue.length === 0) {
+        showToast(
+          `Trovate ${candidates.length} boccette su Parfumo, ma nessuna corrisponde ai profumi senza flacone.`,
+          'error'
+        );
+        return;
+      }
+
+      setBatchProgress({
+        current: 0,
+        total: queue.length,
+        succeeded: 0,
+        failed: 0,
+        activeLabel: queue[0].row.nome,
+        stopping: false,
+      });
+
+      let completed = 0;
+      let succeeded = 0;
+      let failed = 0;
+
+      for (const job of queue) {
+        if (stopBatchRef.current) break;
+
+        setBatchProgress((prev) =>
+          prev ? { ...prev, activeLabel: job.row.nome } : prev
+        );
+
+        try {
+          const processed = await processBottleImage(job.imageUrl, { tolerance: 36 });
+          await persistBottleForRow(job.row, processed.blob);
+          succeeded++;
+        } catch {
+          failed++;
+        } finally {
+          completed++;
+          setBatchProgress((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  current: completed,
+                  succeeded,
+                  failed,
+                }
+              : prev
+          );
+        }
+      }
+
+      if (stopBatchRef.current) {
+        showToast(
+          `Batch interrotto: ${succeeded}/${queue.length} flaconi PNG salvati su Storage.`
+        );
+      } else {
+        showToast(
+          `Completato: ${succeeded}/${queue.length} flaconi PNG trasparenti salvati${
+            failed > 0 ? ` (${failed} non riusciti)` : ''
+          }.`
+        );
+      }
+
+      setParfumoBrandUrl('');
+      setParfumoBatchOpen(false);
+    } catch (err: any) {
+      showToast(err?.message || 'Errore batch boccette Parfumo.', 'error');
+    } finally {
+      setFetchingParfumoList(false);
+      setBatchProgress(null);
     }
   }
 
@@ -315,6 +523,7 @@ export default function UltranicchiaArchive({
               type="button"
               onClick={() => {
                 setSelectedBrand(m.brand);
+                setParfumoBatchOpen(false);
                 closeBottleStudio();
               }}
               style={
@@ -397,9 +606,7 @@ export default function UltranicchiaArchive({
                 key={letter}
                 type="button"
                 disabled={!hasItems}
-                onClick={() =>
-                  setSelectedLetter(isSelected ? null : letter)
-                }
+                onClick={() => setSelectedLetter(isSelected ? null : letter)}
                 style={
                   isSelected
                     ? { borderColor: aura.primary, color: aura.primary }
@@ -436,6 +643,7 @@ export default function UltranicchiaArchive({
                 type="button"
                 onClick={() => {
                   setSelectedBrand(m.brand);
+                  setParfumoBatchOpen(false);
                   closeBottleStudio();
                 }}
                 style={
@@ -468,7 +676,7 @@ export default function UltranicchiaArchive({
           })}
         </div>
 
-        {/* VISTA 2: Creazioni della Maison (solo tipografica, zero miniature) */}
+        {/* VISTA 2: Creazioni della Maison */}
         <div
           className={`lg:col-span-7 ${
             activeGroup ? 'block' : 'hidden lg:block'
@@ -482,12 +690,13 @@ export default function UltranicchiaArchive({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedBrand(null);
+                      setParfumoBatchOpen(false);
                       closeBottleStudio();
                     }}
                     className="lg:hidden flex items-center gap-1 rounded-full border border-white/15 bg-[#161024] px-2.5 py-1 font-mono text-[10px] text-[#B8A9C9]"
@@ -502,10 +711,130 @@ export default function UltranicchiaArchive({
                     {activeGroup.brand}
                   </h4>
                 </div>
-                <span className="font-mono text-[10px] text-[#B8A9C9] shrink-0">
-                  {activeGroup.bottleCount}/{activeGroup.items.length} flaconi
-                </span>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="font-mono text-[10px] text-[#B8A9C9]">
+                    {activeGroup.bottleCount}/{activeGroup.items.length} flaconi
+                  </span>
+                  {activeGroup.bottleCount < activeGroup.items.length && (
+                    <button
+                      type="button"
+                      disabled={Boolean(batchProgress)}
+                      onClick={() => setParfumoBatchOpen((v) => !v)}
+                      style={
+                        parfumoBatchOpen
+                          ? { borderColor: aura.primary, color: aura.primary }
+                          : { borderColor: `${aura.primary}45`, color: aura.primary }
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-full border bg-[#161024] px-3 py-1 font-mono text-[10px] font-bold transition hover:bg-white/5 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Boccette Parfumo</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Pannello Batch Boccette da Parfumo -> PNG trasparente su Storage */}
+              {parfumoBatchOpen && (
+                <div
+                  style={{ borderColor: `${aura.primary}45` }}
+                  className="rounded-2xl border bg-[#161024] p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      style={{ color: aura.primary }}
+                      className="font-mono text-[10px] uppercase tracking-widest font-bold"
+                    >
+                      Batch PNG Trasparenti da Parfumo
+                    </span>
+                    <button
+                      type="button"
+                      disabled={Boolean(batchProgress)}
+                      onClick={() => setParfumoBatchOpen(false)}
+                      className="font-mono text-[10px] text-[#B8A9C9] hover:text-white disabled:opacity-40"
+                    >
+                      Chiudi
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-[#B8A9C9]">
+                    Incolla la pagina brand di Parfumo (es.{' '}
+                    <span className="font-mono text-[#F6EFE4]/80">
+                      https://www.parfumo.com/Perfumes/maqueda
+                    </span>
+                    ) oppure lascia vuoto per la ricerca automatica. Scontorna e salva solo i
+                    flaconi mancanti.
+                  </p>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={parfumoBrandUrl}
+                      onChange={(e) => setParfumoBrandUrl(e.target.value)}
+                      disabled={fetchingParfumoList || Boolean(batchProgress)}
+                      placeholder="https://www.parfumo.com/Perfumes/..."
+                      style={{ borderColor: `${aura.primary}40` }}
+                      className="flex-1 rounded-xl border bg-[#0E0A16] px-3 py-2 text-xs text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:outline-none disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      disabled={fetchingParfumoList || Boolean(batchProgress)}
+                      onClick={handleRunParfumoBatch}
+                      style={{ backgroundColor: aura.primary }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-[#08060C] transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      {fetchingParfumoList ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Database className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {fetchingParfumoList ? 'Lettura pagina...' : 'Avvia Batch PNG'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {batchProgress && (
+                    <div className="pt-2 border-t border-white/10 space-y-2">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-[#B8A9C9]">
+                        <span className="truncate">
+                          {batchProgress.stopping
+                            ? 'Arresto in corso...'
+                            : `Scontorno: ${batchProgress.activeLabel}`}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span>
+                            {batchProgress.current}/{batchProgress.total}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleStopBatch}
+                            disabled={batchProgress.stopping}
+                            className="inline-flex items-center gap-1 rounded-full border border-red-400/35 px-2.5 py-0.5 text-[10px] text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                          >
+                            <X className="h-3 w-3" />
+                            <span>Ferma</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[#0E0A16] overflow-hidden">
+                        <div
+                          className="h-full transition-all duration-300"
+                          style={{
+                            width: `${
+                              batchProgress.total > 0
+                                ? (batchProgress.current / batchProgress.total) * 100
+                                : 0
+                            }%`,
+                            backgroundColor: aura.primary,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-[#161024]/70">
                 {activeGroup.items.map((row) => {
@@ -518,22 +847,30 @@ export default function UltranicchiaArchive({
                   return (
                     <div key={row.id} className="p-3.5 space-y-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            title={
-                              hasBottle
-                                ? 'Flacone presente'
-                                : 'Flacone mancante'
-                            }
-                            style={
-                              hasBottle
-                                ? { backgroundColor: aura.primary }
-                                : { borderColor: 'rgba(184,169,201,0.45)' }
-                            }
-                            className={`h-2 w-2 rounded-full shrink-0 ${
-                              hasBottle ? '' : 'border bg-transparent'
-                            }`}
-                          />
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          {hasBottle ? (
+                            <div className="h-11 w-8 shrink-0 flex items-center justify-center">
+                              <img
+                                src={row.immagine_url!}
+                                alt={row.nome}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                className="max-h-11 max-w-8 object-contain select-none"
+                                style={{
+                                  filter: 'drop-shadow(0 6px 10px rgba(0,0,0,0.7))',
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <div className="h-11 w-8 shrink-0 flex items-center justify-center">
+                              <span
+                                title="Flacone mancante"
+                                style={{ borderColor: 'rgba(184,169,201,0.45)' }}
+                                className="h-2 w-2 rounded-full border bg-transparent"
+                              />
+                            </div>
+                          )}
+
                           <div className="min-w-0">
                             <p className="font-serif text-base text-[#F6EFE4] truncate">
                               {row.nome}
@@ -605,7 +942,7 @@ export default function UltranicchiaArchive({
                               className="flex items-center justify-center gap-2 rounded-xl border bg-[#161024] px-3 py-2 text-xs font-semibold text-[#F6EFE4] hover:border-white/40 transition"
                             >
                               <Camera className="h-3.5 w-3.5" />
-                              <span>Carica foto flacone</span>
+                              <span>Carica foto o incolla (Ctrl+V)</span>
                             </button>
 
                             <div className="flex gap-1.5">
