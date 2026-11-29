@@ -12,6 +12,9 @@ export interface EnrichedPerfumeData {
   famiglia_originale: string | null;
 }
 
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+
 function isEnrichedData(data: unknown): data is EnrichedPerfumeData {
   if (!data || typeof data !== 'object') return false;
   const d = data as Record<string, unknown>;
@@ -79,6 +82,56 @@ function deduplicatePyramid(
   return { note_testa, note_cuore, note_fondo };
 }
 
+/**
+ * Estrae l'immagine principale del flacone (og:image / twitter:image) da Parfumo o dal sito ufficiale.
+ */
+async function extractBottleImageFromPage(pageUrl: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3800);
+  try {
+    const res = await fetch(pageUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+
+    const html = (await res.text()).slice(0, 120_000);
+    const patterns = [
+      /<meta[^>]+property=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image:secure_url["']/i,
+      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
+    ];
+
+    for (const regex of patterns) {
+      const m = html.match(regex);
+      const raw = m?.[1]?.replace(/&amp;/g, '&').trim();
+      if (!raw || raw.startsWith('data:')) continue;
+      if (/(logo|favicon|avatar|placeholder|banner|default)/i.test(raw)) continue;
+
+      try {
+        const resolved = new URL(raw, pageUrl);
+        if (resolved.protocol === 'http:') resolved.protocol = 'https:';
+        return resolved.toString();
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function enrichStagingPerfume(
   brand: string,
   nome: string,
@@ -89,25 +142,28 @@ export async function enrichStagingPerfume(
   data?: EnrichedPerfumeData;
   fonteUrl?: string;
 }> {
-  // 1. Ricerca mirata sui database principali (incluso fragrantica.it)
-  let webData = await tavilySearch(`"${brand}" "${nome}" perfume notes OR "contiene note di"`, {
-    maxResults: 4,
-    timeoutMs: 5000,
-    includeDomains: [
-      'fragrantica.it',
-      'fragrantica.com',
-      'parfumo.com',
-      'parfumo.net',
-      'basenotes.com',
-    ],
-  }).catch(() => null);
+  // 1. Ricerca mirata su Parfumo, Fragrantica e Basenotes
+  let webData = await tavilySearch(
+    `"${brand}" "${nome}" perfume OR profumo notes OR "note di"`,
+    {
+      maxResults: 5,
+      timeoutMs: 5500,
+      includeDomains: [
+        'parfumo.com',
+        'parfumo.net',
+        'fragrantica.it',
+        'fragrantica.com',
+        'basenotes.com',
+      ],
+    }
+  ).catch(() => null);
 
-  // 2. Fallback su web aperto per brand ultra-nicchia/artigianali
+  // 2. Fallback su web aperto (siti ufficiali e profumerie artistiche)
   if (!webData || webData.results.length === 0) {
     webData = await tavilySearch(
-      `"${brand}" "${nome}" perfume notes OR "note di" OR "top notes"`,
+      `"${brand}" "${nome}" perfume OR profumo notes OR descrizione`,
       {
-        maxResults: 4,
+        maxResults: 5,
         timeoutMs: 5500,
       }
     ).catch(() => null);
@@ -123,18 +179,39 @@ export async function enrichStagingPerfume(
     };
   }
 
-  const fonteUrl = webData.results[0].url;
+  // Ordina dando priorità a Parfumo (più pulito per testo e boccette)
+  const sortedResults = [...webData.results].sort((a, b) => {
+    const score = (u: string) =>
+      u.includes('parfumo.') ? 3 : u.includes('fragrantica.') ? 2 : 1;
+    return score(b.url) - score(a.url);
+  });
+
+  const fonteUrl = sortedResults[0].url;
+  const parfumoUrl =
+    sortedResults.find((r) => /parfumo\.(com|net)\/perfumes\//i.test(r.url))?.url || null;
+
   let contextText = webData.contextText?.trim() || '';
 
-  // 3. Lettura reale della pagina se lo snippet non contiene abbastanza testo o note
-  const looksLikeHasNotes =
-    /(note di|top notes|heart notes|base notes|contiene note|accordi|pyramid)/i.test(contextText);
+  // 3. Lettura reale delle prime 2 pagine + estrazione automatica boccetta da Parfumo/fonte
+  const urlsToExtract = sortedResults.slice(0, 2).map((r) => r.url);
+  const imageTargetUrl = parfumoUrl || fonteUrl;
 
-  if (fonteUrl && (!looksLikeHasNotes || contextText.length < 600)) {
-    const extractedPage = await tavilyExtract(fonteUrl, 6000).catch(() => null);
-    if (extractedPage && extractedPage.trim().length > 150) {
-      contextText = `${extractedPage.trim()}\n\n${contextText}`;
-    }
+  const [extractedPages, bottleImageUrl] = await Promise.all([
+    Promise.all(
+      urlsToExtract.map((u) => tavilyExtract(u, 5500).catch(() => null))
+    ),
+    imageTargetUrl
+      ? extractBottleImageFromPage(imageTargetUrl).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const fullPagesText = extractedPages
+    .filter((t): t is string => Boolean(t && t.trim().length > 150))
+    .map((t) => t.trim().slice(0, 4200))
+    .join('\n\n---\n\n');
+
+  if (fullPagesText) {
+    contextText = `${fullPagesText}\n\n${contextText}`;
   }
 
   if (!contextText) {
@@ -154,19 +231,20 @@ Nome: "${nome}"
 
 Testo web:
 ---
-${contextText.slice(0, 6500)}
+${contextText.slice(0, 7500)}
 ---
 
 REGOLE TASSATIVE:
 1. PIRAMIDE DIVISA: se il testo divide già le note in Testa, Cuore e Fondo, rispetta esattamente quella divisione (in italiano, separate da virgola).
-2. PIRAMIDE LINEARE: se il testo elenca le note senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Ciliegia nera, Tabacco..."), prendi ESATTAMENTE quelle note (senza inventarne nessuna) e distribuiscile nei 3 strati per volatilità:
-   - note_testa: agrumi, frutti, note fresche/verdi/acquatiche/alcoliche, spezie leggere.
+2. PIRAMIDE LINEARE: se il testo elenca le note in un unico elenco senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Tabacco..."), prendi ESATTAMENTE quelle note e distribuiscile nei 3 strati per volatilità.
+3. NOTE NEL TESTO DESCRITTIVO / NARRATIVO: se non esiste né una piramide né un elenco puntato, ma gli ingredienti o gli accordi sono raccontati dentro la descrizione testuale del profumo (es. "un accordo freddo di giglio bianco, incenso, terra umida e resine..." oppure "con sentori di sangue, ferro, rosa appassita e muschio"), estrai ESATTAMENTE quegli ingredienti/materie prime citati nel testo narrativo e distribuiscili per volatilità:
+   - note_testa: agrumi, frutti, note fresche/verdi/acquatiche/alcoliche/metalliche, spezie leggere.
    - note_cuore: fiori, miele, cera d'api, tabacco, erbe aromatiche, spezie calde, note gourmand.
-   - note_fondo: legni (oud, sandalo, cedro), muschi, resine, ambra, vaniglia, cuoio, incenso, muschio vegetale.
-3. ZERO DUPLICATI: ogni ingrediente deve comparire in UN SOLO strato. Non ripetere mai la stessa nota in Testa, Cuore e Fondo.
-4. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
-5. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati presenti nella pagina.
-6. Rispondi SOLO con JSON valido:
+   - note_fondo: legni (oud, sandalo, cedro), muschi, resine, ambra, vaniglia, cuoio, incenso, terra, muschio vegetale.
+4. ZERO DUPLICATI: ogni ingrediente deve comparire in UN SOLO strato.
+5. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
+6. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati di altri brand.
+7. Rispondi SOLO con JSON valido:
 {"note_testa": null, "note_cuore": null, "note_fondo": null, "naso": null, "famiglia_originale": null}`;
 
   const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
@@ -174,7 +252,7 @@ REGOLE TASSATIVE:
     validator: isEnrichedData,
     onlyGemini: false,
     temperature: 0.1,
-    timeoutMs: 9000,
+    timeoutMs: 9500,
   });
 
   if (!aiResult.data) {
@@ -227,6 +305,10 @@ REGOLE TASSATIVE:
       },
     ],
   };
+
+  if (bottleImageUrl) {
+    updatePayload.immagine_url = bottleImageUrl;
+  }
 
   return { status: 'success', updatePayload, data: normalized, fonteUrl };
 }
