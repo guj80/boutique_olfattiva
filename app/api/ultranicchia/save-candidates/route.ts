@@ -3,18 +3,13 @@ import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/api-auth';
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'crypto';
+import {
+  foldPerfumeText,
+  canonicalConcentration,
+} from '@/lib/perfume-resolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-function normKey(s: string): string {
-  return (s || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 export async function POST(req: Request) {
   try {
@@ -25,7 +20,10 @@ export async function POST(req: Request) {
     const cleanBrand = typeof brand === 'string' ? brand.trim() : '';
 
     if (!cleanBrand || !Array.isArray(candidates) || candidates.length === 0) {
-      return NextResponse.json({ error: 'Dati mancanti o non validi' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Dati mancanti o non validi' },
+        { status: 400 }
+      );
     }
 
     const supabaseAdmin = createClient(
@@ -33,7 +31,7 @@ export async function POST(req: Request) {
       process.env.SUPABASE_SERVICE_ROLE_KEY || ''
     );
 
-    // Controlla duplicati solo tra le bozze attive o già nel catalogo globale
+    // Controlla duplicati tra le bozze attive e il catalogo globale ultranicchia_import
     const [existingStaging, existingGlobal] = await Promise.all([
       supabaseAdmin
         .from('profumi_staging')
@@ -47,8 +45,8 @@ export async function POST(req: Request) {
     ]);
 
     const existingSet = new Set<string>([
-      ...(existingStaging.data || []).map((r: any) => normKey(r.nome)),
-      ...(existingGlobal.data || []).map((r: any) => normKey(r.nome)),
+      ...(existingStaging.data || []).map((r: any) => foldPerfumeText(r.nome)),
+      ...(existingGlobal.data || []).map((r: any) => foldPerfumeText(r.nome)),
     ]);
 
     const batchId = randomUUID();
@@ -58,19 +56,19 @@ export async function POST(req: Request) {
     for (const c of candidates) {
       const nome = typeof c?.nome === 'string' ? c.nome.trim() : '';
       if (!nome) continue;
-      const key = normKey(nome);
-      if (existingSet.has(key) || seenInPayload.has(key)) continue;
+
+      const key = foldPerfumeText(nome);
+      if (!key || existingSet.has(key) || seenInPayload.has(key)) continue;
       seenInPayload.add(key);
+
+      const conc = canonicalConcentration(c?.concentrazione) || null;
 
       recordsToInsert.push({
         batch_id: batchId,
         brand_input: cleanBrand,
         brand_canonico: cleanBrand,
         nome,
-        concentrazione:
-          typeof c?.concentrazione === 'string' && c.concentrazione.trim()
-            ? c.concentrazione.trim()
-            : null,
+        concentrazione: conc,
         fonte_lista: 'web_search',
         fonte_dettagli: [],
         stato: 'pending',
@@ -84,7 +82,8 @@ export async function POST(req: Request) {
         inserted: 0,
         skipped: candidates.length,
         records: [],
-        message: 'Tutte le fragranze selezionate sono già presenti in bozze o in archivio.',
+        message:
+          'Tutte le fragranze selezionate sono già presenti in bozze o nel catalogo Ultra-Nicchia.',
       });
     }
 
@@ -105,7 +104,10 @@ export async function POST(req: Request) {
   } catch (error) {
     console.error('[AtelierLG:SaveCandidates]', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Errore durante il salvataggio' },
+      {
+        error:
+          error instanceof Error ? error.message : 'Errore durante il salvataggio',
+      },
       { status: 500 }
     );
   }
