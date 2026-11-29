@@ -1,13 +1,46 @@
 // components/UltranicchiaImporter.tsx
 'use client';
 
-import React, { useState } from 'react';
-import { Search, RefreshCw, Square, SquareCheck, Layers } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Search, RefreshCw, Square, SquareCheck, Layers, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api-fetch';
 import { useAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
 
 type BrandCandidate = { nome: string; concentrazione: string | null; selected: boolean };
+
+type SavedRecord = {
+  id: string;
+  nome: string;
+};
+
+type ImportProgress = {
+  current: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  activeLabel: string;
+  stopping: boolean;
+};
+
+const CONCURRENCY = 2;
+const PER_ITEM_TIMEOUT_MS = 25000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timeout richiesta')), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 async function parseJsonSafe(res: Response) {
   const text = await res.text();
@@ -33,9 +66,8 @@ export default function UltranicchiaImporter({
   const [resolvedBrand, setResolvedBrand] = useState('');
   const [brandCandidates, setBrandCandidates] = useState<BrandCandidate[]>([]);
   const [searchingBrand, setSearchingBrand] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ current: number; total: number } | null>(
-    null
-  );
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const stopRequestedRef = useRef(false);
 
   async function handleSearchBrand() {
     if (!brandQuery.trim()) return;
@@ -65,12 +97,25 @@ export default function UltranicchiaImporter({
     }
   }
 
+  function handleStopImport() {
+    stopRequestedRef.current = true;
+    setImportProgress((prev) => (prev ? { ...prev, stopping: true } : prev));
+  }
+
   async function handleImportBrand() {
     const selected = brandCandidates.filter((c) => c.selected);
     if (selected.length === 0) return showToast('Seleziona almeno un profumo.', 'error');
 
     const brandToSave = resolvedBrand || brandQuery.trim();
-    setImportProgress({ current: 0, total: selected.length });
+    stopRequestedRef.current = false;
+    setImportProgress({
+      current: 0,
+      total: selected.length,
+      succeeded: 0,
+      failed: 0,
+      activeLabel: 'Salvataggio bozze...',
+      stopping: false,
+    });
 
     try {
       const saveRes = await apiFetch('/api/ultranicchia/save-candidates', {
@@ -82,10 +127,11 @@ export default function UltranicchiaImporter({
       const saveData = await parseJsonSafe(saveRes);
       if (!saveRes.ok) throw new Error(saveData?.error || 'Errore durante il salvataggio.');
 
-      const batchId = saveData.batchId;
-      const totalInserted = Number(saveData.inserted) || 0;
+      const records: SavedRecord[] = Array.isArray(saveData.records)
+        ? saveData.records.filter((r: any) => r && typeof r.id === 'string')
+        : [];
 
-      if (!batchId || totalInserted === 0) {
+      if (records.length === 0) {
         showToast(
           saveData.message || 'Tutte le fragranze selezionate sono già presenti in archivio.'
         );
@@ -93,27 +139,84 @@ export default function UltranicchiaImporter({
         return;
       }
 
-      let remaining = totalInserted;
-      setImportProgress({ current: 0, total: totalInserted });
+      setImportProgress({
+        current: 0,
+        total: records.length,
+        succeeded: 0,
+        failed: 0,
+        activeLabel: records[0].nome,
+        stopping: false,
+      });
 
-      while (remaining > 0) {
-        const enrichRes = await apiFetch('/api/ultranicchia/enrich-batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ batchId, limit: 2 }),
-        });
+      let nextIndex = 0;
+      let completed = 0;
+      let succeeded = 0;
+      let failed = 0;
 
-        const enrichData = await parseJsonSafe(enrichRes);
-        if (!enrichRes.ok) throw new Error(enrichData?.error || 'Errore durante arricchimento.');
+      const workerCount = Math.min(CONCURRENCY, records.length);
 
-        remaining = Number(enrichData.remaining) || 0;
-        setImportProgress({ current: totalInserted - remaining, total: totalInserted });
-        if (remaining > 0) await new Promise((r) => setTimeout(r, 800));
-      }
+      const runWorker = async () => {
+        while (!stopRequestedRef.current) {
+          const currentIdx = nextIndex++;
+          if (currentIdx >= records.length) break;
+
+          const rec = records[currentIdx];
+          setImportProgress((prev) => (prev ? { ...prev, activeLabel: rec.nome } : prev));
+
+          try {
+            const enrichRes = await withTimeout(
+              apiFetch('/api/ultranicchia/enrich', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ stagingId: rec.id }),
+              }),
+              PER_ITEM_TIMEOUT_MS
+            );
+
+            const enrichData = await parseJsonSafe(enrichRes);
+            if (enrichRes.ok && enrichData?.updated !== false) {
+              succeeded++;
+            } else {
+              failed++;
+            }
+          } catch {
+            failed++;
+          } finally {
+            completed++;
+            setImportProgress((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    current: completed,
+                    succeeded,
+                    failed,
+                  }
+                : prev
+            );
+          }
+
+          if (!stopRequestedRef.current && nextIndex < records.length) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
       const skippedNote =
-        saveData.skipped > 0 ? ` (${saveData.skipped} già presenti saltati)` : '';
-      showToast(`Importazione completata${skippedNote}! Vai alle Bozze per approvare.`);
+        saveData.skipped > 0 ? ` · ${saveData.skipped} già presenti saltati` : '';
+      const failedNote = failed > 0 ? ` · ${failed} da completare nelle Bozze` : '';
+
+      if (stopRequestedRef.current) {
+        showToast(
+          `Importazione interrotta: ${completed}/${records.length} elaborati (${succeeded} ok${failedNote}).`
+        );
+      } else {
+        showToast(
+          `Importazione completata: ${succeeded}/${records.length} arricchiti${failedNote}${skippedNote}.`
+        );
+      }
+
       setBrandQuery('');
       setResolvedBrand('');
       setBrandCandidates([]);
@@ -166,19 +269,19 @@ export default function UltranicchiaImporter({
             </span>
             <button
               type="button"
+              disabled={!!importProgress}
               onClick={() =>
-                setBrandCandidates(
-                  brandCandidates.map((c) => ({
-                    ...c,
-                    selected: !brandCandidates.every((x) => x.selected),
-                  }))
-                )
+                setBrandCandidates((prev) => {
+                  const allSelected = prev.every((x) => x.selected);
+                  return prev.map((c) => ({ ...c, selected: !allSelected }));
+                })
               }
-              className="text-[10px] text-[#B8A9C9] hover:text-white"
+              className="text-[10px] text-[#B8A9C9] hover:text-white disabled:opacity-40"
             >
-              Seleziona tutti
+              {brandCandidates.every((x) => x.selected) ? 'Deseleziona tutti' : 'Seleziona tutti'}
             </button>
           </div>
+
           <ul className="max-h-60 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
             {brandCandidates.map((c, idx) => (
               <li key={`${c.nome}-${idx}`}>
@@ -186,11 +289,14 @@ export default function UltranicchiaImporter({
                   <input
                     type="checkbox"
                     checked={c.selected}
-                    onChange={() => {
-                      const next = [...brandCandidates];
-                      next[idx].selected = !next[idx].selected;
-                      setBrandCandidates(next);
-                    }}
+                    disabled={!!importProgress}
+                    onChange={() =>
+                      setBrandCandidates((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, selected: !item.selected } : item
+                        )
+                      )
+                    }
                     className="hidden"
                   />
                   {c.selected ? (
@@ -214,37 +320,61 @@ export default function UltranicchiaImporter({
 
           {importProgress && (
             <div className="pt-3 border-t border-white/10 space-y-2">
-              <div className="flex justify-between text-xs text-[#B8A9C9] font-mono">
-                <span>Arricchimento AI...</span>
-                <span>
+              <div className="flex items-center justify-between gap-2 text-xs text-[#B8A9C9] font-mono">
+                <span className="truncate">
+                  {importProgress.stopping
+                    ? 'Arresto in corso...'
+                    : `Elaborazione: ${importProgress.activeLabel}`}
+                </span>
+                <span className="shrink-0">
                   {importProgress.current} / {importProgress.total}
+                  {importProgress.failed > 0 ? ` (${importProgress.failed} da rivedere)` : ''}
                 </span>
               </div>
               <div className="h-2 w-full bg-[#1E1428] rounded-full overflow-hidden">
                 <div
                   className="h-full transition-all duration-300"
                   style={{
-                    width: `${(importProgress.current / importProgress.total) * 100}%`,
+                    width: `${
+                      importProgress.total > 0
+                        ? (importProgress.current / importProgress.total) * 100
+                        : 0
+                    }%`,
                     backgroundColor: aura.primary,
                   }}
                 />
               </div>
             </div>
           )}
-          <button
-            type="button"
-            onClick={handleImportBrand}
-            disabled={!!importProgress || !brandCandidates.some((c) => c.selected)}
-            style={{ backgroundColor: aura.primary }}
-            className="w-full flex items-center justify-center gap-2 rounded-[16px] py-3 text-xs font-bold text-[#08060C] transition disabled:opacity-40 mt-2"
-          >
-            <Layers className="h-4 w-4" />
-            <span>
-              {importProgress
-                ? 'Importazione...'
-                : `Importa ${brandCandidates.filter((c) => c.selected).length} profumi`}
-            </span>
-          </button>
+
+          <div className="flex gap-2 mt-2">
+            <button
+              type="button"
+              onClick={handleImportBrand}
+              disabled={!!importProgress || !brandCandidates.some((c) => c.selected)}
+              style={{ backgroundColor: aura.primary }}
+              className="flex-1 flex items-center justify-center gap-2 rounded-[16px] py-3 text-xs font-bold text-[#08060C] transition disabled:opacity-40"
+            >
+              <Layers className="h-4 w-4" />
+              <span>
+                {importProgress
+                  ? `Importazione (${importProgress.current}/${importProgress.total})...`
+                  : `Importa ${brandCandidates.filter((c) => c.selected).length} profumi`}
+              </span>
+            </button>
+
+            {importProgress && (
+              <button
+                type="button"
+                onClick={handleStopImport}
+                disabled={importProgress.stopping}
+                className="flex items-center justify-center gap-1.5 rounded-[16px] border border-red-400/30 bg-[#161024] px-4 py-3 text-xs font-semibold text-red-300 transition hover:bg-red-500/10 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+                <span>Ferma</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
