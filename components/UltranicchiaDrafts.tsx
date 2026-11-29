@@ -55,15 +55,6 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
   async function handleApprove(id: string) {
     setActioningId(id);
     try {
-      // 1. Imposta lo stato su 'approved' (richiesto dalla RPC pubblica_profumo)
-      const { error: approveErr } = await supabase
-        .from('profumi_staging')
-        .update({ stato: 'approved', motivo_review: [] })
-        .eq('id', id);
-
-      if (approveErr) throw approveErr;
-
-      // 2. Pubblica il record nel catalogo globale
       const { error: publishErr } = await supabase.rpc('pubblica_profumo', {
         p_staging_id: id,
       });
@@ -85,12 +76,12 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
     try {
       const { error } = await supabase
         .from('profumi_staging')
-        .update({ stato: 'rejected' })
+        .delete()
         .eq('id', id);
 
       if (error) throw error;
       setDrafts((prev) => prev.filter((d) => d.id !== id));
-      showToast('Bozza scartata.');
+      showToast('Bozza eliminata.');
     } catch (err: any) {
       showToast(err?.message || 'Errore durante lo scarto.', 'error');
     } finally {
