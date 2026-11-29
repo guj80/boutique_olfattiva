@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireUser } from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
-import { normalizeFamily, PURE_FAMILIES } from '@/lib/families';
+import { extractCanonicalFamilies, normalizeFamily, PURE_FAMILIES } from '@/lib/families';
 import { callAIWithFallback } from '@/lib/gemini-engine';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
 
@@ -151,7 +151,7 @@ export async function POST(req: Request) {
     let resolvedFamily: string | null =
       requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
 
-    if (!resolvedFamily && includeNotes.length === 0) {
+    if (!resolvedFamily && includeNotes.length === 0 && mode === 'trittico') {
       const poolFam = PURE_FAMILIES.filter((f) => f !== lastFamily);
       resolvedFamily = poolFam[Math.floor(Math.random() * poolFam.length)] || 'Ambrata';
     }
@@ -159,13 +159,14 @@ export async function POST(req: Request) {
     const includeGroups = buildSearchTerms(includeNotes);
     const excludeGroups = buildSearchTerms(excludeNotes);
 
-    // RAMO A: ULTRA-NICCHIA
+    // RAMO A: ULTRA-NICCHIA (colonne reali di public.ultranicchia_import)
     if (mode === 'ultranicchia') {
-      let query = supabase.from('ultranicchia_import').select('*').limit(400);
-
-      if (resolvedFamily) {
-        query = query.ilike('famiglia_olfattiva', `%${sanitizePostgrestToken(resolvedFamily)}%`);
-      }
+      let query = supabase
+        .from('ultranicchia_import')
+        .select(
+          'id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi'
+        )
+        .limit(400);
 
       if (includeGroups.length > 0) {
         const orExpr = includeGroups[0]
@@ -173,17 +174,33 @@ export async function POST(req: Request) {
             `note_testa.ilike.%${v}%`,
             `note_cuore.ilike.%${v}%`,
             `note_fondo.ilike.%${v}%`,
-            `note_olfattive.ilike.%${v}%`,
           ])
           .join(',');
         query = query.or(orExpr);
       }
 
-      const { data: ultraRows } = await query;
+      const { data: ultraRows, error: ultraErr } = await query;
+      if (ultraErr) {
+        throw new Error(`Errore query ultranicchia: ${ultraErr.message}`);
+      }
+
       const validUltra = (ultraRows || []).filter((r: any) => {
+        if (!r?.brand || !r?.nome) return false;
         const pair = makeScoutPairKey(r.brand, r.nome);
         if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
-        const notesBlob = `${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''} ${r.note_olfattive || ''}`;
+
+        if (resolvedFamily) {
+          const rawFams = [
+            r.famiglia_originale || '',
+            ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : []),
+          ].filter(Boolean);
+          const canonicalFams = extractCanonicalFamilies(rawFams);
+          if (!canonicalFams.includes(resolvedFamily as any)) {
+            return false;
+          }
+        }
+
+        const notesBlob = `${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
         if (includeGroups.length > 0 && !rowMatchesAllNoteGroups(notesBlob, includeGroups)) {
           return false;
         }
@@ -195,22 +212,38 @@ export async function POST(req: Request) {
 
       const picked = shuffleArray(validUltra).slice(0, 3);
       if (picked.length > 0) {
-        const proposals: ScoutProposal[] = picked.map((r: any) => ({
-          brand: r.brand,
-          nome: r.nome,
-          concentrazione: r.concentrazione || 'Extrait de Parfum',
-          famiglia_olfattiva: normalizeFamily(r.famiglia_olfattiva) || resolvedFamily || 'Legnosa',
-          naso: r.naso || null,
-          note_testa: r.note_testa || null,
-          note_cuore: r.note_cuore || null,
-          note_fondo: r.note_fondo || null,
-          categoria: 'Ultra-Nicchia',
-          fonte: 'ultranicchia',
-          motivo:
-            r.descrizione ||
-            `Creazione ultra-nicchia ${r.brand} selezionata per affinità con i tuoi parametri.`,
-          url_foto_vetrina: r.immagine_url || null,
-        }));
+        const proposals: ScoutProposal[] = picked.map((r: any) => {
+          const famRaw = [
+            r.famiglia_originale || '',
+            ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : []),
+          ]
+            .filter(Boolean)
+            .join(', ');
+          const famIt = normalizeFamily(famRaw) || resolvedFamily || 'Legnosa';
+          const summaryParts = [
+            r.note_testa ? `testa ${r.note_testa}` : null,
+            r.note_cuore ? `cuore ${r.note_cuore}` : null,
+            r.note_fondo ? `fondo ${r.note_fondo}` : null,
+          ].filter(Boolean);
+
+          return {
+            brand: r.brand,
+            nome: r.nome,
+            concentrazione: r.concentrazione || 'Extrait de Parfum',
+            famiglia_olfattiva: famIt,
+            naso: r.naso || null,
+            note_testa: r.note_testa || null,
+            note_cuore: r.note_cuore || null,
+            note_fondo: r.note_fondo || null,
+            categoria: 'Ultra-Nicchia',
+            fonte: 'ultranicchia',
+            motivo:
+              summaryParts.length > 0
+                ? `${r.nome}: ${summaryParts.join('; ')}.`
+                : `Creazione ultra-nicchia ${r.brand} presente nel tuo archivio curato.`,
+            url_foto_vetrina: r.immagine_url || null,
+          };
+        });
 
         return NextResponse.json({
           proposals,
@@ -218,6 +251,12 @@ export async function POST(req: Request) {
           totalMatches: validUltra.length,
         });
       }
+
+      return NextResponse.json({
+        proposals: [],
+        resolvedFamily,
+        totalMatches: 0,
+      });
     }
 
     // RAMO B: IL TRITTICO (catalogo `perfumes`)
