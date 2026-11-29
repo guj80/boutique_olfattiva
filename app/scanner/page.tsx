@@ -17,6 +17,7 @@ import {
   Check,
   Loader2,
   ExternalLink,
+  Database,
 } from 'lucide-react';
 import { supabase, Profumo } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api-fetch';
@@ -49,6 +50,15 @@ const PURE_FAMILIES = [
   'Cuoiata',
   'Muschiata',
 ] as const;
+
+function normPair(s: string): string {
+  return (s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function slugifyFilePart(value: string): string {
   return (value || '')
@@ -111,6 +121,7 @@ export default function ScannerPage() {
 
   const [extracting, setExtracting] = useState(false);
   const [savingTarget, setSavingTarget] = useState<'collezione' | 'radar' | null>(null);
+  const [syncingBottleDb, setSyncingBottleDb] = useState(false);
 
   const [draft, setDraft] = useState<Partial<Profumo> | null>(null);
   const [detectedVariants, setDetectedVariants] = useState<string[]>([]);
@@ -406,6 +417,37 @@ export default function ScannerPage() {
     );
   }
 
+  async function handleSyncBottleToGlobalDb() {
+    if (!draft?.brand?.trim() || !draft?.nome?.trim() || !processedBlob) return;
+    setSyncingBottleDb(true);
+    try {
+      const cleanBrand = draft.brand.trim();
+      const cleanNome = draft.nome.trim();
+      const publicUrl = await uploadProcessedBottle(processedBlob, cleanBrand, cleanNome);
+
+      await Promise.all([
+        supabase
+          .from('ultranicchia_import')
+          .update({ immagine_url: publicUrl })
+          .ilike('brand', cleanBrand)
+          .ilike('nome', cleanNome),
+        supabase
+          .from('profumi')
+          .update({ url_foto_vetrina: publicUrl })
+          .ilike('brand', cleanBrand)
+          .ilike('nome', cleanNome),
+      ]);
+
+      setDraft((prev) => (prev ? { ...prev, url_foto_vetrina: publicUrl } : prev));
+      setProcessedBlob(null);
+      showToast('Flacone aggiornato nel DB globale e in archivio.');
+    } catch (err: any) {
+      showToast(err?.message || 'Errore aggiornamento flacone nel DB.', 'error');
+    } finally {
+      setSyncingBottleDb(false);
+    }
+  }
+
   async function saveWithDestination(destination: 'collezione' | 'radar') {
     if (!draft || !draft.nome?.trim() || !draft.brand?.trim()) {
       showToast('Assicurati che Maison e Nome siano compilati.', 'error');
@@ -458,17 +500,56 @@ export default function ScannerPage() {
         note_pelle: draft.note_pelle || null,
       };
 
-      // Link alle fonti salvati con la scheda (restano visibili dopo la prima ricerca)
       const linksPayload: Record<string, string> = {};
       if (sourceLinks.official) linksPayload.url_sito_ufficiale = sourceLinks.official;
       if (sourceLinks.parfumo) linksPayload.url_parfumo = sourceLinks.parfumo;
       if (sourceLinks.fragrantica) linksPayload.url_fragrantica = sourceLinks.fragrantica;
 
+      // BLOCCO ANTI-DUPLICATO: verifica se brand + nome esiste già in public.profumi
+      const { data: existingRows } = await supabase
+        .from('profumi')
+        .select('id, brand, nome, url_foto_vetrina')
+        .ilike('brand', cleanBrand)
+        .ilike('nome', cleanNome)
+        .limit(10);
+
+      const existingMatch = (existingRows || []).find(
+        (r: any) => normPair(r.brand) === normPair(cleanBrand) && normPair(r.nome) === normPair(cleanNome)
+      );
+
+      if (existingMatch) {
+        const updateData: Record<string, any> = {
+          ...fullPayload,
+          url_foto_vetrina: finalBottleUrl || existingMatch.url_foto_vetrina || null,
+        };
+
+        let { error: updateErr } = await supabase
+          .from('profumi')
+          .update({ ...updateData, ...linksPayload })
+          .eq('id', existingMatch.id);
+
+        if (updateErr && Object.keys(linksPayload).length > 0) {
+          ({ error: updateErr } = await supabase
+            .from('profumi')
+            .update(updateData)
+            .eq('id', existingMatch.id));
+        }
+
+        if (updateErr) throw updateErr;
+
+        showToast(
+          destination === 'radar'
+            ? 'Scheda già presente: aggiornata nel Testing Radar (nessun duplicato).'
+            : 'Scheda già presente: aggiornata nella Collezione (nessun duplicato).'
+        );
+        router.push(destination === 'radar' ? '/collezione?vista=radar' : '/collezione');
+        return;
+      }
+
       let { error } = await supabase
         .from('profumi')
         .insert([{ ...fullPayload, ...linksPayload }]);
 
-      // Se le colonne dei link non esistono ancora nel DB, salva comunque la scheda
       if (error && Object.keys(linksPayload).length > 0) {
         ({ error } = await supabase.from('profumi').insert([fullPayload]));
       }
@@ -780,7 +861,6 @@ export default function ScannerPage() {
             </button>
           </div>
 
-          {/* Collegamenti rapidi cliccabili per verifica su Ricerca web, Parfumo e Fragrantica */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#140D1C]/85 px-4 py-2.5">
             <span className="font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
               Verifica fonte:
@@ -952,10 +1032,26 @@ export default function ScannerPage() {
                         <span>Elaborazione...</span>
                       </>
                     ) : processedBlob ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-300 font-mono text-[11px]">
-                        <Check className="h-3.5 w-3.5" />
-                        Flacone pronto
-                      </span>
+                      <>
+                        <span className="inline-flex items-center gap-1 text-emerald-300 font-mono text-[11px]">
+                          <Check className="h-3.5 w-3.5" />
+                          Flacone pronto
+                        </span>
+                        <button
+                          type="button"
+                          disabled={syncingBottleDb}
+                          onClick={handleSyncBottleToGlobalDb}
+                          style={{ borderColor: `${aura.primary}60`, color: aura.primary }}
+                          className="inline-flex items-center gap-1.5 rounded-full border bg-[#1E1428] px-3 py-1 font-mono text-[10px] font-bold transition hover:bg-white/5 disabled:opacity-50"
+                        >
+                          {syncingBottleDb ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Database className="h-3 w-3" />
+                          )}
+                          <span>Aggiorna DB</span>
+                        </button>
+                      </>
                     ) : null}
                   </div>
                 </div>
