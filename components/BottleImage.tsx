@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useId, useMemo } from 'react';
 import { normalizeFamily, getAuraForFamily } from '@/lib/families';
 
 interface BottleImageProps {
@@ -13,198 +13,154 @@ interface BottleImageProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
-function hashString(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h);
-}
-
-function getConcentrationCode(conc?: string | null): string {
-  const c = (conc || '').toLowerCase();
-  if (c.includes('extrait') || (c.includes('parfum') && !c.includes('eau'))) return 'EXTRAIT';
-  if (c.includes('attar') || c.includes('oil') || c.includes('olio')) return 'ATTAR';
-  if (c.includes('intense')) return 'EDP INTENSE';
-  if (c.includes('eau de parfum') || c === 'edp') return 'EDP';
-  if (c.includes('eau de toilette') || c === 'edt') return 'EDT';
-  if (c.includes('cologne') || c === 'edc') return 'COLOGNE';
-  return 'PARFUM';
-}
-
-function getBrandMonogram(brand?: string | null, alt?: string): string {
-  const clean = (brand || alt || 'LG')
-    .replace(/[^a-zA-Z0-9\s]/g, ' ')
-    .trim();
-  const words = clean.split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[1][0]}`.toUpperCase();
-  }
-  return clean.slice(0, 3).toUpperCase() || 'LG';
-}
-
-function SculpturalBottleSvg({
+function AuraSilhouetteSvg({
   alt,
-  brand,
   famiglia,
-  concentrazione,
 }: {
   alt: string;
-  brand?: string | null;
   famiglia?: string | null;
-  concentrazione?: string | null;
 }) {
-  const design = useMemo(() => {
-    const seed = hashString(`${brand || ''}::${alt}`);
+  const reactId = useId().replace(/:/g, '');
+  const palette = useMemo(() => {
     const canonicalFam = normalizeFamily(famiglia) || 'Ambrata';
-    const palette = getAuraForFamily(canonicalFam);
-    const concCode = getConcentrationCode(concentrazione);
-    const monogram = getBrandMonogram(brand, alt);
+    return getAuraForFamily(canonicalFam);
+  }, [famiglia]);
 
-    const isHeavyExtrait =
-      concCode === 'EXTRAIT' || concCode === 'ATTAR' || seed % 3 === 0;
-    const isMonolith = !isHeavyExtrait && seed % 3 === 1;
-
-    const uid = `b-${seed.toString(36)}`;
-    return { palette, concCode, monogram, isHeavyExtrait, isMonolith, uid };
-  }, [alt, brand, famiglia, concentrazione]);
-
-  const { palette, concCode, monogram, isHeavyExtrait, isMonolith, uid } = design;
-
-  const body = isHeavyExtrait
-    ? { x: 34, y: 66, w: 92, h: 112, rx: 14, capX: 58, capY: 28, capW: 44, capH: 30, capRx: 6 }
-    : isMonolith
-    ? { x: 42, y: 58, w: 76, h: 122, rx: 6, capX: 52, capY: 24, capW: 56, capH: 26, capRx: 3 }
-    : { x: 44, y: 62, w: 72, h: 118, rx: 18, capX: 62, capY: 26, capW: 36, capH: 28, capRx: 8 };
-
-  const juiceY = body.y + Math.round(body.h * 0.22);
-  const juiceH = body.h - Math.round(body.h * 0.22) - 6;
+  const uid = `aura-flacon-${reactId}`;
 
   return (
     <svg
       viewBox="0 0 160 200"
       className="h-full w-full select-none transition-transform duration-500 group-hover:scale-105"
-      style={{ filter: 'drop-shadow(0 18px 22px rgba(0, 0, 0, 0.8))' }}
+      style={{
+        filter: `drop-shadow(0 18px 24px rgba(5, 3, 8, 0.85))`,
+      }}
       aria-label={alt}
     >
       <defs>
-        <linearGradient id={`${uid}-glass`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.22" />
-          <stop offset="45%" stopColor="#FFFFFF" stopOpacity="0.05" />
-          <stop offset="100%" stopColor="#08060C" stopOpacity="0.55" />
+        {/* Bagliore diffuso d'Aura dietro al vetro */}
+        <radialGradient id={`${uid}-halo`} cx="50%" cy="62%" r="48%">
+          <stop offset="0%" stopColor={palette.primary} stopOpacity="0.42" />
+          <stop offset="55%" stopColor={palette.secondary} stopOpacity="0.18" />
+          <stop offset="100%" stopColor="#050308" stopOpacity="0" />
+        </radialGradient>
+
+        {/* Corpo in vetro scuro con luminescenza interna */}
+        <linearGradient id={`${uid}-body`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#161024" stopOpacity="0.92" />
+          <stop offset="48%" stopColor="#0E0A16" stopOpacity="0.96" />
+          <stop offset="100%" stopColor="#050308" stopOpacity="0.98" />
         </linearGradient>
 
-        <linearGradient id={`${uid}-juice`} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor={palette.primary} stopOpacity="0.58" />
-          <stop offset="65%" stopColor={palette.primary} stopOpacity="0.32" />
-          <stop offset="100%" stopColor={palette.secondary} stopOpacity="0.88" />
+        {/* Essenza d'Aura che risale dal fondo del flacone */}
+        <linearGradient id={`${uid}-essence`} x1="50%" y1="0%" x2="50%" y2="100%">
+          <stop offset="0%" stopColor={palette.primary} stopOpacity="0.06" />
+          <stop offset="38%" stopColor={palette.primary} stopOpacity="0.34" />
+          <stop offset="82%" stopColor={palette.primary} stopOpacity="0.58" />
+          <stop offset="100%" stopColor={palette.secondary} stopOpacity="0.82" />
         </linearGradient>
 
+        {/* Riflesso verticale sul bordo del vetro */}
+        <linearGradient id={`${uid}-edge`} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#F6EFE4" stopOpacity="0.32" />
+          <stop offset="50%" stopColor={palette.primary} stopOpacity="0.18" />
+          <stop offset="100%" stopColor="#F6EFE4" stopOpacity="0.05" />
+        </linearGradient>
+
+        {/* Tappo architettonico in ossidiana */}
         <linearGradient id={`${uid}-cap`} x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#2A223A" />
-          <stop offset="38%" stopColor="#4A3D63" />
-          <stop offset="100%" stopColor="#140F1F" />
+          <stop offset="0%" stopColor="#1A1429" />
+          <stop offset="32%" stopColor="#2B2240" />
+          <stop offset="100%" stopColor="#0B0812" />
+        </linearGradient>
+
+        {/* Filetto perimetrale del vetro */}
+        <linearGradient id={`${uid}-stroke`} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#F6EFE4" stopOpacity="0.34" />
+          <stop offset="50%" stopColor={palette.primary} stopOpacity="0.48" />
+          <stop offset="100%" stopColor={palette.primary} stopOpacity="0.18" />
         </linearGradient>
       </defs>
 
+      {/* Halo d'Aura morbido */}
+      <ellipse cx="80" cy="122" rx="60" ry="62" fill={`url(#${uid}-halo)`} />
+
+      {/* Tappo geometrico */}
       <rect
-        x={body.capX}
-        y={body.capY}
-        width={body.capW}
-        height={body.capH}
-        rx={body.capRx}
+        x="57"
+        y="24"
+        width="46"
+        height="28"
+        rx="4"
         fill={`url(#${uid}-cap)`}
-        stroke="rgba(255,255,255,0.22)"
+        stroke="rgba(246, 239, 228, 0.2)"
         strokeWidth="1"
       />
 
+      {/* Collo / ghiera sottile */}
       <rect
-        x={68}
-        y={body.capY + body.capH}
-        width={24}
-        height={body.y - (body.capY + body.capH)}
-        fill="#1F192E"
-        stroke="rgba(255,255,255,0.18)"
-        strokeWidth="0.8"
-      />
-
-      <rect
-        x={body.x}
-        y={body.y}
-        width={body.w}
-        height={body.h}
-        rx={body.rx}
-        fill={`url(#${uid}-glass)`}
-        stroke="rgba(255,255,255,0.26)"
-        strokeWidth="1.2"
-      />
-
-      <rect
-        x={body.x + 5}
-        y={juiceY}
-        width={body.w - 10}
-        height={juiceH}
-        rx={Math.max(4, body.rx - 4)}
-        fill={`url(#${uid}-juice)`}
-      />
-
-      <rect
-        x={body.x + 8}
-        y={body.y + 8}
-        width={4}
-        height={body.h - 16}
-        rx={2}
-        fill="#FFFFFF"
-        opacity="0.16"
-      />
-
-      <rect
-        x={body.x + 4}
-        y={body.y + body.h - 10}
-        width={body.w - 8}
-        height={6}
-        rx={3}
-        fill="#FFFFFF"
-        opacity="0.12"
-      />
-
-      <rect
-        x={body.x + 14}
-        y={body.y + Math.round(body.h * 0.28)}
-        width={body.w - 28}
-        height={Math.round(body.h * 0.42)}
-        rx={4}
-        fill="#0B0812"
-        fillOpacity="0.84"
+        x="68"
+        y="52"
+        width="24"
+        height="10"
+        rx="1.5"
+        fill="#140E21"
         stroke={palette.primary}
-        strokeOpacity="0.45"
+        strokeOpacity="0.35"
         strokeWidth="0.9"
       />
 
-      <text
-        x="80"
-        y={body.y + Math.round(body.h * 0.48)}
-        textAnchor="middle"
-        fill="#F6EFE4"
-        fontSize="14"
-        fontFamily="serif"
-        letterSpacing="2.5"
-      >
-        {monogram}
-      </text>
+      {/* Silhouette corpo flacone */}
+      <rect
+        x="38"
+        y="62"
+        width="84"
+        height="118"
+        rx="10"
+        fill={`url(#${uid}-body)`}
+        stroke={`url(#${uid}-stroke)`}
+        strokeWidth="1.25"
+      />
 
-      <text
-        x="80"
-        y={body.y + Math.round(body.h * 0.61)}
-        textAnchor="middle"
+      {/* Luminescenza interna dell'essenza */}
+      <rect
+        x="43"
+        y="70"
+        width="74"
+        height="100"
+        rx="6"
+        fill={`url(#${uid}-essence)`}
+      />
+
+      {/* Sottile riflesso verticale sul vetro sinistro */}
+      <rect
+        x="46"
+        y="72"
+        width="2.5"
+        height="96"
+        rx="1.25"
+        fill={`url(#${uid}-edge)`}
+      />
+
+      {/* Spessore vetro sul fondo */}
+      <rect
+        x="43"
+        y="168"
+        width="74"
+        height="6"
+        rx="3"
         fill={palette.primary}
-        fontSize="6.5"
-        fontFamily="monospace"
-        letterSpacing="1.5"
-      >
-        {concCode}
-      </text>
+        fillOpacity="0.22"
+      />
+      <line
+        x1="48"
+        y1="171"
+        x2="112"
+        y2="171"
+        stroke="#F6EFE4"
+        strokeOpacity="0.16"
+        strokeWidth="0.8"
+      />
     </svg>
   );
 }
@@ -212,9 +168,7 @@ function SculpturalBottleSvg({
 export function BottleImage({
   src,
   alt,
-  brand,
   famiglia,
-  concentrazione,
   className = '',
   size = 'md',
 }: BottleImageProps) {
@@ -233,13 +187,10 @@ export function BottleImage({
 
   if (!src || hasError) {
     return (
-      <div className={`relative flex items-center justify-center ${sizeClasses[size]} ${className}`}>
-        <SculpturalBottleSvg
-          alt={alt}
-          brand={brand}
-          famiglia={famiglia}
-          concentrazione={concentrazione}
-        />
+      <div
+        className={`relative flex items-center justify-center ${sizeClasses[size]} ${className}`}
+      >
+        <AuraSilhouetteSvg alt={alt} famiglia={famiglia} />
       </div>
     );
   }
@@ -282,7 +233,9 @@ export function BottlePedestal({
 }: BottlePedestalProps) {
   if (bare) {
     return (
-      <div className={`relative flex items-center justify-center overflow-hidden ${className}`}>
+      <div
+        className={`relative flex items-center justify-center overflow-hidden ${className}`}
+      >
         <BottleImage
           src={src}
           alt={alt}
