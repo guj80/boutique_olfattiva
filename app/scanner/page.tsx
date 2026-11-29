@@ -18,6 +18,7 @@ import {
   Loader2,
   ExternalLink,
   Database,
+  History,
 } from 'lucide-react';
 import { supabase, Profumo } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api-fetch';
@@ -35,6 +36,14 @@ type CatalogHit = {
   concentration?: string | null;
   source?: 'ultranicchia' | 'catalogo';
 };
+
+type RecentScannerItem = {
+  brand: string;
+  nome: string;
+  concentration: string;
+};
+
+const SCANNER_HISTORY_KEY = 'atelier_lg_scanner_history_v1';
 
 const PURE_FAMILIES = [
   'Agrumata',
@@ -134,6 +143,7 @@ export default function ScannerPage() {
 
   const [suggestions, setSuggestions] = useState<CatalogHit[]>([]);
   const [showSuggest, setShowSuggest] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<RecentScannerItem[]>([]);
 
   const [bottleStudioOpen, setBottleStudioOpen] = useState(false);
   const [rawBottleSource, setRawBottleSource] = useState<File | string | null>(null);
@@ -145,6 +155,52 @@ export default function ScannerPage() {
 
   const { aura, setCustomAura } = useAura();
   const { showToast } = useToast();
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SCANNER_HISTORY_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        setRecentSearches(
+          parsed
+            .filter(
+              (x: any) =>
+                x &&
+                typeof x.brand === 'string' &&
+                typeof x.nome === 'string' &&
+                x.brand.trim() &&
+                x.nome.trim()
+            )
+            .slice(0, 3)
+        );
+      }
+    } catch {
+      // ignora storage non leggibile
+    }
+  }, []);
+
+  function pushRecentSearch(brand: string, nome: string, concentration = '') {
+    const cleanBrand = brand.trim();
+    const cleanNome = nome.trim();
+    if (!cleanBrand || !cleanNome) return;
+
+    const targetKey = `${normPair(cleanBrand)}::${normPair(cleanNome)}`;
+    setRecentSearches((prev) => {
+      const next: RecentScannerItem[] = [
+        { brand: cleanBrand, nome: cleanNome, concentration: concentration.trim() },
+        ...prev.filter(
+          (item) => `${normPair(item.brand)}::${normPair(item.nome)}` !== targetKey
+        ),
+      ].slice(0, 3);
+      try {
+        window.localStorage.setItem(SCANNER_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // ignora quota storage
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     const q = inputName.trim();
@@ -334,10 +390,11 @@ export default function ScannerPage() {
         setRawBottleSource(officialPhoto);
       }
 
+      const extractedConc = data.concentrazione || 'Eau de Parfum';
       const extractedDraft: Partial<Profumo> = {
         nome: extractedName,
         brand: extractedBrand,
-        concentrazione: data.concentrazione || 'Eau de Parfum',
+        concentrazione: extractedConc,
         famiglia_olfattiva: data.famiglia_olfattiva || 'Legnosa',
         naso: data.naso || '',
         note_testa: data.note_testa || '',
@@ -358,6 +415,7 @@ export default function ScannerPage() {
         note_pelle: '',
       };
 
+      pushRecentSearch(extractedBrand, extractedName, extractedConc);
       setDetectedVariants(
         Array.isArray(data.varianti_rilevate) ? data.varianti_rilevate.map(String) : []
       );
@@ -397,6 +455,18 @@ export default function ScannerPage() {
       brand: hit.brand,
       nome: hit.name,
       concentration: hit.concentration || '',
+      fromCatalogPick: true,
+    });
+  }
+
+  function handleSelectRecent(item: RecentScannerItem) {
+    setMode('name');
+    setInputName(`${item.brand} ${item.nome}`);
+    setShowSuggest(false);
+    void runExtraction({
+      brand: item.brand,
+      nome: item.nome,
+      concentration: item.concentration || '',
       fromCatalogPick: true,
     });
   }
@@ -514,7 +584,9 @@ export default function ScannerPage() {
         .limit(10);
 
       const existingMatch = (existingRows || []).find(
-        (r: any) => normPair(r.brand) === normPair(cleanBrand) && normPair(r.nome) === normPair(cleanNome)
+        (r: any) =>
+          normPair(r.brand) === normPair(cleanBrand) &&
+          normPair(r.nome) === normPair(cleanNome)
       );
 
       if (existingMatch) {
@@ -714,6 +786,26 @@ export default function ScannerPage() {
                 <span>Cataloga</span>
               </button>
             </div>
+
+            {recentSearches.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-[#B8A9C9]/65">
+                  <History className="h-3 w-3" />
+                  <span>Recenti:</span>
+                </span>
+                {recentSearches.map((item, idx) => (
+                  <button
+                    key={`${item.brand}-${item.nome}-${idx}`}
+                    type="button"
+                    disabled={extracting}
+                    onClick={() => handleSelectRecent(item)}
+                    className="rounded-full border border-white/10 bg-[#140D1C] px-3 py-1 font-mono text-[10px] text-[#B8A9C9] transition hover:border-white/30 hover:text-[#F6EFE4] disabled:opacity-50"
+                  >
+                    {item.brand} · {item.nome}
+                  </button>
+                ))}
+              </div>
+            )}
           </form>
         )}
 
