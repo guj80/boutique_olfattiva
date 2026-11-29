@@ -47,6 +47,15 @@ function getCurrentMoment(): string {
   return 'Notte';
 }
 
+function normPair(s?: string | null): string {
+  return (s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function ProfumoDetailModal({
   profumo,
   onClose,
@@ -184,6 +193,24 @@ export function ProfumoDetailModal({
     profumo.url_foto_vetrina ||
     profumo.immagine_url;
 
+  // Analisi struttura note (piramide classica vs composizione lineare / ultra-nicchia)
+  const cleanTesta = (profumo.note_testa || '').trim();
+  const cleanCuore = (profumo.note_cuore || '').trim();
+  const cleanFondo = (profumo.note_fondo || '').trim();
+  const cleanUnified = (profumo.note_olfattive || '').trim();
+  const populatedLayers = [
+    cleanTesta ? { label: 'Testa', value: cleanTesta } : null,
+    cleanCuore ? { label: 'Cuore', value: cleanCuore } : null,
+    cleanFondo ? { label: 'Fondo', value: cleanFondo } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string }>;
+
+  const isFullPyramid = populatedLayers.length === 3;
+  const isLinearOnly =
+    populatedLayers.length === 1 || (populatedLayers.length === 0 && Boolean(cleanUnified));
+  const isPartialPyramid = populatedLayers.length === 2;
+  const linearNotesText =
+    populatedLayers.length === 1 ? populatedLayers[0].value : cleanUnified;
+
   async function syncBottleToStorage(
     blob: Blob,
     targetBrand: string,
@@ -238,7 +265,6 @@ export function ProfumoDetailModal({
       if (data.note_cuore) setNoteCuore(String(data.note_cuore));
       if (data.note_fondo) setNoteFondo(String(data.note_fondo));
 
-      // Memorizza i link trovati (e quello incollato) per salvarli con la scheda
       const incoming: StoredSourceUrls = {
         url_sito_ufficiale: data.url_sito_ufficiale,
         url_parfumo: data.url_parfumo,
@@ -304,7 +330,7 @@ export function ProfumoDetailModal({
       setRawImageSource(null);
       setProcessedPreview(null);
       setProcessedBlob(null);
-      showToast('Flacone salvato nel bucket Storage.');
+      showToast('Flacone salvato e sincronizzato nel DB globale.');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Errore salvataggio flacone.';
       showToast(msg, 'error');
@@ -322,13 +348,15 @@ export function ProfumoDetailModal({
 
     setSaving(true);
     try {
+      const cleanBrand = brand.trim();
+      const cleanNome = nome.trim();
       let finalBottleUrl = immagineUrl.trim() || null;
 
       if (processedBlob) {
         finalBottleUrl = await syncBottleToStorage(
           processedBlob,
-          brand.trim(),
-          nome.trim()
+          cleanBrand,
+          cleanNome
         );
         setImmagineUrl(finalBottleUrl);
         setProcessedBlob(null);
@@ -338,8 +366,8 @@ export function ProfumoDetailModal({
       }
 
       const payload = {
-        brand: brand.trim(),
-        nome: nome.trim(),
+        brand: cleanBrand,
+        nome: cleanNome,
         concentrazione: concentrazione.trim() || null,
         anno_lancio: annoLancio.trim() ? Number(annoLancio.trim()) || null : null,
         naso: naso.trim() || null,
@@ -356,13 +384,55 @@ export function ProfumoDetailModal({
       const hasLinks = Object.keys(linkFields).length > 0;
 
       if (isPreview) {
+        // Controllo anti-duplicato anche quando si salva da Anteprima Radar
+        const { data: existingRows } = await supabase
+          .from('profumi')
+          .select('id, brand, nome, url_foto_vetrina')
+          .ilike('brand', cleanBrand)
+          .ilike('nome', cleanNome)
+          .limit(10);
+
+        const existingMatch = (existingRows || []).find(
+          (r: any) =>
+            normPair(r.brand) === normPair(cleanBrand) &&
+            normPair(r.nome) === normPair(cleanNome)
+        );
+
+        if (existingMatch) {
+          const updateData = {
+            ...payload,
+            url_foto_vetrina: finalBottleUrl || existingMatch.url_foto_vetrina || null,
+          };
+
+          let { data, error } = await supabase
+            .from('profumi')
+            .update({ ...updateData, ...linkFields })
+            .eq('id', existingMatch.id)
+            .select()
+            .single();
+
+          if (error && hasLinks) {
+            ({ data, error } = await supabase
+              .from('profumi')
+              .update(updateData)
+              .eq('id', existingMatch.id)
+              .select()
+              .single());
+          }
+
+          if (error) throw error;
+          showToast(`${cleanNome} già presente: scheda aggiornata (nessun duplicato).`);
+          if (onUpdated && data) onUpdated(data as Profumo);
+          onClose();
+          return;
+        }
+
         let { data, error } = await supabase
           .from('profumi')
           .insert([{ ...payload, ...linkFields }])
           .select()
           .single();
 
-        // Colonne link non ancora presenti nel DB: salva comunque la scheda
         if (error && hasLinks) {
           ({ data, error } = await supabase
             .from('profumi')
@@ -372,7 +442,7 @@ export function ProfumoDetailModal({
         }
 
         if (error) throw error;
-        showToast(`${nome.trim()} salvato nel Radar.`);
+        showToast(`${cleanNome} salvato nel Radar.`);
         if (onUpdated && data) onUpdated(data as Profumo);
         onClose();
         return;
@@ -748,32 +818,70 @@ export function ProfumoDetailModal({
                   style={{ borderColor: `${aura.primary}30` }}
                   className="rounded-2xl border bg-[#0E0A16]/90 p-4 space-y-3"
                 >
-                  <p
-                    style={{ color: aura.primary }}
-                    className="font-mono text-[10px] font-bold uppercase tracking-widest"
-                  >
-                    Piramide Olfattiva
-                  </p>
-                  <div className="space-y-2 text-xs">
-                    <div>
-                      <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
-                        Testa
+                  <div className="flex items-center justify-between gap-2">
+                    <p
+                      style={{ color: aura.primary }}
+                      className="font-mono text-[10px] font-bold uppercase tracking-widest"
+                    >
+                      {isLinearOnly ? 'Composizione Olfattiva' : 'Piramide Olfattiva'}
+                    </p>
+                    {isLinearOnly && (
+                      <span className="rounded-full border border-white/10 bg-[#161024] px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#B8A9C9]">
+                        Struttura lineare
                       </span>
-                      <p className="text-[#F6EFE4]">{profumo.note_testa || '—'}</p>
-                    </div>
-                    <div className="border-t border-white/5 pt-2">
-                      <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
-                        Cuore
+                    )}
+                    {isPartialPyramid && (
+                      <span className="rounded-full border border-white/10 bg-[#161024] px-2.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#B8A9C9]">
+                        Struttura parziale
                       </span>
-                      <p className="text-[#F6EFE4]">{profumo.note_cuore || '—'}</p>
-                    </div>
-                    <div className="border-t border-white/5 pt-2">
-                      <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
-                        Fondo
-                      </span>
-                      <p className="text-[#F6EFE4]">{profumo.note_fondo || '—'}</p>
-                    </div>
+                    )}
                   </div>
+
+                  {isFullPyramid ? (
+                    <div className="space-y-2 text-xs">
+                      <div>
+                        <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
+                          Testa
+                        </span>
+                        <p className="text-[#F6EFE4]">{cleanTesta}</p>
+                      </div>
+                      <div className="border-t border-white/5 pt-2">
+                        <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
+                          Cuore
+                        </span>
+                        <p className="text-[#F6EFE4]">{cleanCuore}</p>
+                      </div>
+                      <div className="border-t border-white/5 pt-2">
+                        <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
+                          Fondo
+                        </span>
+                        <p className="text-[#F6EFE4]">{cleanFondo}</p>
+                      </div>
+                    </div>
+                  ) : isPartialPyramid ? (
+                    <div className="space-y-2 text-xs">
+                      {populatedLayers.map((layer, idx) => (
+                        <div
+                          key={layer.label}
+                          className={idx > 0 ? 'border-t border-white/5 pt-2' : undefined}
+                        >
+                          <span className="font-mono text-[10px] uppercase text-[#B8A9C9] block">
+                            {layer.label}
+                          </span>
+                          <p className="text-[#F6EFE4]">{layer.value}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : isLinearOnly ? (
+                    <div className="text-xs leading-relaxed text-[#F6EFE4]">
+                      {linearNotesText}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#B8A9C9]/70">
+                      Note non ancora registrate. Usa Modifica per completare la scheda.
+                    </p>
+                  )}
+
                   <SourceLinks
                     brand={profumo.brand}
                     nome={profumo.nome}
