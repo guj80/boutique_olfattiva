@@ -32,10 +32,10 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
           !lower.includes('embed')
         );
       })
-      // Preferiamo i modelli llama / qwen / deepseek / mixtral testuali
+      // Preferiamo i modelli testuali attivi: gpt-oss, poi qwen, poi llama (llama 3.x è dismesso su Groq)
       .sort((a: string, b: string) => {
         const score = (s: string) =>
-          s.includes('llama') ? 3 : s.includes('qwen') || s.includes('gemma') ? 2 : 1;
+          s.includes('gpt-oss') ? 4 : s.includes('qwen') ? 3 : s.includes('llama') ? 2 : 1;
         return score(b) - score(a);
       });
 
