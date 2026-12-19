@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'crypto';
 import { requireUser } from '@/lib/api-auth';
+import { createClient } from '@supabase/supabase-js';
+import { findCatalogCandidates } from '@/lib/catalog-candidates';
 import {
   callPhotoGemini,
   callPhotoGroq,
@@ -66,6 +68,20 @@ export async function POST(req: Request) {
   const image = parseImage(body);
   if (!image) return NextResponse.json({ error: 'Foto mancante.' }, { status: 400 });
 
+  if (body.mode === 'candidati') {
+    const result = await identifyPhoto(image, { deadlineMs: 14000, hedgeMs: 1200, perCallMs: 7000 });
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
+      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      { auth: { persistSession: false } }
+    );
+    const id = result.identity;
+    const candidati =
+      id && id.brand_leggibile && id.nome_leggibile
+        ? await findCatalogCandidates(supabase, id.brand_leggibile, id.nome_leggibile, id.concentrazione_leggibile)
+        : [];
+    return NextResponse.json({ mode: 'candidati', ...result, candidati });
+  }
   if (body.mode === 'identita') {
     const result = await identifyPhoto(image, { deadlineMs: 14000, hedgeMs: 1200, perCallMs: 7000 });
     return NextResponse.json({ mode: 'identita', ...result });

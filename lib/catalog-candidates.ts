@@ -17,6 +17,23 @@ export interface CatalogCandidate {
   motivo: string;
 }
 
+function similarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  const dp: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
+  );
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+  }
+  return 1 - dp[a.length][b.length] / Math.max(a.length, b.length);
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('timeout')), ms);
@@ -44,6 +61,9 @@ export async function findCatalogCandidates(
   const tokens = extractSearchTokens(target);
   if (tokens.length === 0) return [];
   const anchor = [...tokens].sort((a, b) => b.length - a.length)[0];
+  // Prefisso per refusi di lettura (Vesuvius letto, Vesuviuur vero):
+  // la query ilike sull'ancora intera li perderebbe.
+  const anchorPrefix = anchor.slice(0, 5);
   const reqBucket = concentrationBucket(concentrazione || '');
   const foldBrand = foldPerfumeText(brand || '');
   const foldNome = foldPerfumeText(nome || '');
@@ -54,7 +74,7 @@ export async function findCatalogCandidates(
         supabase
           .from('ultranicchia_import')
           .select('id, brand, nome, concentrazione')
-          .or(`brand.ilike.%${anchor}%,nome.ilike.%${anchor}%`)
+          .or(`brand.ilike.%${anchorPrefix}%,nome.ilike.%${anchorPrefix}%`)
           .limit(120)
       ),
       3500
@@ -64,7 +84,7 @@ export async function findCatalogCandidates(
         supabase
           .from('perfumes')
           .select('id, brand, name, concentration, release_year')
-          .or(`brand.ilike.%${anchor}%,name.ilike.%${anchor}%`)
+          .or(`brand.ilike.%${anchorPrefix}%,name.ilike.%${anchorPrefix}%`)
           .limit(150)
       ),
       3500
@@ -74,7 +94,7 @@ export async function findCatalogCandidates(
         supabase
           .from('profumi')
           .select('id, brand, nome, concentrazione')
-          .or(`brand.ilike.%${anchor}%,nome.ilike.%${anchor}%`)
+          .or(`brand.ilike.%${anchorPrefix}%,nome.ilike.%${anchorPrefix}%`)
           .limit(60)
       ),
       3500
@@ -99,7 +119,7 @@ export async function findCatalogCandidates(
     const key = `${foldPerfumeText(brandS)}::${foldPerfumeText(nomeS)}::${concentrationBucket(concS || '')}`;
     const full = foldPerfumeText(`${brandS} ${nomeS}`);
     const matched = tokens.filter((t) => full.includes(t));
-    if (matched.length === 0) return;
+    if (matched.length === 0 && similarity(foldPerfumeText(nomeS), foldNome) < 0.72) return;
     let score = matched.length * 20;
     const motivi: string[] = [`${matched.length}/${tokens.length} parole lette presenti`];
     if (foldPerfumeText(brandS) === foldBrand && foldBrand) {
@@ -109,6 +129,13 @@ export async function findCatalogCandidates(
     if (foldPerfumeText(nomeS) === foldNome && foldNome) {
       score += 40;
       motivi.push('nome identico');
+    }
+    if (foldNome && foldPerfumeText(nomeS) !== foldNome) {
+      const sim = similarity(foldPerfumeText(nomeS), foldNome);
+      if (sim >= 0.72) {
+        score += Math.round(sim * 30);
+        motivi.push(`nome simile alla lettura (${Math.round(sim * 100)}%, possibile refuso etichetta)`);
+      }
     }
     if (reqBucket && concentrationBucket(concS || '') === reqBucket) {
       score += 20;
