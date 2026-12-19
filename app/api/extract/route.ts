@@ -821,7 +821,7 @@ export async function POST(req: Request) {
       return fail('URL non valido o non consentito.', 400);
     }
 
-    const mode: 'url' | 'foto' | 'nome' = urlInput ? 'url' : image ? 'foto' : 'nome';
+    const mode: string = urlInput ? 'url' : image ? 'foto' : 'nome';
 
     const supabase = getSupabaseServer();
     let dbRecord: DbRecord | null = null;
