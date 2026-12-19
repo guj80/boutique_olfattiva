@@ -1078,7 +1078,7 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
     } catch (aiErr) {
       if (dbRecord && dbRecord.brand && dbRecord.name) {
         if (!foundImage && imageJob) {
-          foundImage = await withTimeout(imageJob, 1500).catch(() => null);
+          foundImage = await withTimeout<string | null>(imageJob, 1500).catch(() => null);
         }
         const cleanB = dbText(dbRecord.brand);
         const normT = cleanNotes(dbRecord.top_notes);
@@ -1184,7 +1184,7 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
         : null;
 
     if (!foundImage && imageJob) {
-      foundImage = await withTimeout(
+      foundImage = await withTimeout<string | null>(
         imageJob,
         Math.max(500, Math.min(2500, remaining() - 500))
       ).catch(() => null);
