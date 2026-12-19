@@ -1028,7 +1028,11 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
     if (image) parts.push({ inlineData: { mimeType: image.mime, data: image.data } });
 
     const hasGroundedContext = Boolean(dbRecord || webSnippet || pageText || image);
-    const aiDeadline = t0 + BUDGET_MS - 1500;
+    // La foto va dritta all'AI senza ricerche preliminari: il suo tetto e' piu' corto
+    // del budget generale (nome/url), cosi' un riconoscimento lento fallisce presto
+    // invece di trascinarsi fino a 24,5 s.
+    const aiDeadline =
+      mode === 'foto' ? Math.min(t0 + BUDGET_MS - 1500, t0 + 14000) : t0 + BUDGET_MS - 1500;
     let aiText = '';
     let modelUsed = 'ai';
     let usedGoogleSearch = false;
@@ -1039,7 +1043,9 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
           callGeminiWithFallback(parts, {
             temperature: 0.1,
             jsonMode: true,
-            timeoutMs: 8000,
+            // Con la foto niente fallback testuali ciechi: solo modelli che la vedono.
+            onlyGemini: mode === 'foto',
+            timeoutMs: mode === 'foto' ? 7000 : 8000,
             deadline: aiDeadline,
             systemInstruction: SYSTEM_PROMPT,
           }),

@@ -426,9 +426,15 @@ export async function callAIWithFallback<T = unknown>(
   const globalDeadline = options.deadline ?? Date.now() + 25000;
   const errors: string[] = [];
 
-  const activeChain = options.onlyGemini
-    ? FALLBACK_CHAIN.filter((t) => t.provider === 'gemini')
-    : FALLBACK_CHAIN;
+  // Una parte immagine puo' essere letta solo dai modelli Gemini di questa catena:
+  // il percorso Groq/OpenRouter estrae solo il testo e scarterebbe la foto in silenzio,
+  // rispondendo senza averla vista. Con un'immagine la catena resta Gemini anche se
+  // il chiamante dimentica onlyGemini.
+  const hasImage = parts.some((p) => p.inlineData);
+  const activeChain =
+    options.onlyGemini || hasImage
+      ? FALLBACK_CHAIN.filter((t) => t.provider === 'gemini')
+      : FALLBACK_CHAIN;
 
   for (const target of activeChain) {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
