@@ -3,59 +3,50 @@ import { createClient } from '@supabase/supabase-js';
 import { requireUser } from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { extractCanonicalFamilies, normalizeFamily, PURE_FAMILIES } from '@/lib/families';
-import { callAIWithFallback } from '@/lib/gemini-engine';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+// Scout deterministico: selezione e motivi solo da catalogo/archivio,
+// nessuna chiamata IA. Campo assente = null, mai default inventati
+// (concentrazione e famiglia non vengono presunte).
 const DESIGNER_BRANDS = new Set([
-  'dior', 'christian dior', 'chanel', 'guerlain', 'hermes', 'hermès', 'tom ford',
+  'dior', 'christian dior', 'chanel', 'guerlain', 'hermes', 'tom ford',
   'yves saint laurent', 'ysl', 'giorgio armani', 'armani', 'prada', 'valentino',
-  'givenchy', 'cartier', 'bulgari', 'bvlgari', 'versace', 'dolce & gabbana',
-  'dolce&gabbana', 'gucci', 'burberry', 'loewe', 'bottega veneta', 'celine',
-  'louis vuitton', 'maison margiela', 'jean paul gaultier', 'paco rabanne',
-  'carolina herrera', 'hugo boss', 'calvin klein', 'issey miyake', 'kenzo',
-  'narciso rodriguez', 'thierry mugler', 'mugler', 'viktor & rolf', 'viktor&rolf',
-  'lancome', 'lancôme', 'estee lauder', 'estée lauder', 'acqua di parma',
-  'jo malone', 'jo malone london', 'lalique', 'montblanc', 'mercedes-benz',
-  'azzaro', 'rochas', 'caron', 'chloe', 'chloé', 'marc jacobs', 'coach',
+  'givenchy', 'cartier', 'bulgari', 'bvlgari', 'versace', 'gucci', 'burberry',
+  'loewe', 'celine', 'louis vuitton', 'maison margiela', 'jean paul gaultier',
+  'paco rabanne', 'carolina herrera', 'hugo boss', 'calvin klein', 'kenzo',
+  'narciso rodriguez', 'mugler', 'lancome', 'acqua di parma', 'jo malone',
+  'jo malone london', 'lalique', 'montblanc', 'azzaro', 'chloe', 'coach',
 ]);
-
 const ARTISTIC_BRANDS = new Set([
-  'serge lutens', 'diptyque', 'frederic malle', 'editions de parfums frederic malle',
-  'byredo', 'le labo', 'l artisan parfumeur', "l'artisan parfumeur", 'artisan parfumeur',
-  'aesop', 'etat libre d orange', "etat libre d'orange", 'histoires de parfums',
-  'penhaligon s', "penhaligon's", 'miller harris', 'goutal', 'annick goutal',
-  'comptoir sud pacifique', 'maitre parfumeur et gantier', 'parfums d empire',
-  "parfum d'empire", 'vilhelm parfumerie', 'juliette has a gun', 'escentric molecules',
-  'comme des garcons', 'comme des garçons', 'nobile 1942', 'profumum roma',
-  'santa maria novella', 'officina profumo-farmaceutica di santa maria novella',
-  'villoresi', 'lorenzo villoresi', 'carthusia', 'farmacia ss. annunziata',
-  'laboratorio olfattivo', 'masque milano', 'mendittorosa', 'stephane humbert lucas',
-  'stéphane humbert lucas 777', 'heeley', 'james heeley', 'neela vermeire',
-  'papillon artisan perfumes', 'zoologist', 'zoologist perfumes', 'imaginary authors',
-  'kerosene', 'slumberhouse', 'beaufort london', 'filippo sorcinelli', 'unum',
-  'orto parisi', 'nasomatto', 'francesca bianchi', 'meo fusciuni', 'bogue',
-  'baruti', 'hiram green', 'olympic orchids', 'alkemia',
+  'serge lutens', 'diptyque', 'frederic malle', 'byredo', 'le labo',
+  'l artisan parfumeur', 'aesop', 'etat libre d orange', 'histoires de parfums',
+  'penhaligon s', 'miller harris', 'goutal', 'vilhelm parfumerie',
+  'juliette has a gun', 'escentric molecules', 'comme des garcons', 'nobile 1942',
+  'profumum roma', 'santa maria novella', 'lorenzo villoresi', 'carthusia',
+  'laboratorio olfattivo', 'masque milano', 'mendittorosa', 'heeley',
+  'papillon artisan perfumes', 'zoologist', 'imaginary authors', 'kerosene',
+  'slumberhouse', 'filippo sorcinelli', 'orto parisi', 'nasomatto',
+  'francesca bianchi', 'meo fusciuni', 'bogue', 'baruti',
 ]);
-
 const FAMILY_TO_ACCORDS: Record<string, string[]> = {
   Agrumata: ['citrus'],
   Aromatica: ['aromatic', 'herbal', 'lavender', 'fougere'],
   Marina: ['marine', 'aquatic', 'ozonic', 'salty'],
-  Floreale: ['floral', 'white floral', 'rose', 'iris', 'powdery', 'yellow floral'],
+  Floreale: ['floral', 'white floral', 'rose', 'iris', 'powdery'],
   Fruttata: ['fruity', 'tropical', 'cherry', 'berry'],
   Verde: ['green', 'earthy', 'mossy', 'chypre'],
   Speziata: ['warm spicy', 'fresh spicy', 'spicy', 'cinnamon'],
   Legnosa: ['woody', 'oud', 'sandalwood', 'cedar', 'patchouli'],
   Ambrata: ['amber', 'balsamic', 'resinous', 'incense', 'smoky'],
-  Gourmand: ['sweet', 'vanilla', 'caramel', 'chocolate', 'lactonic', 'nutty', 'honey', 'coffee'],
+  Gourmand: ['sweet', 'vanilla', 'caramel', 'chocolate', 'honey', 'coffee'],
   Cuoiata: ['leather', 'animalic', 'tobacco'],
   Muschiata: ['musky', 'powdery', 'soapy', 'clean'],
 };
 
-function normalizeBrandKey(brand?: string | null): string {
+function brandKey(brand?: string | null): string {
   return (brand || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -64,22 +55,16 @@ function normalizeBrandKey(brand?: string | null): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
-
 function classifyBrand(brand?: string | null): 'Designer' | 'Nicchia' | 'Artistico' {
-  const b = normalizeBrandKey(brand);
+  const b = brandKey(brand);
   if (!b) return 'Nicchia';
   if (ARTISTIC_BRANDS.has(b)) return 'Artistico';
   if (DESIGNER_BRANDS.has(b)) return 'Designer';
-  for (const d of Array.from(DESIGNER_BRANDS)) {
-    if (b === d || b.startsWith(`${d} `)) return 'Designer';
-  }
-  for (const a of Array.from(ARTISTIC_BRANDS)) {
-    if (b === a || b.includes(a)) return 'Artistico';
-  }
+  for (const d of Array.from(DESIGNER_BRANDS)) if (b.startsWith(`${d} `)) return 'Designer';
+  for (const a of Array.from(ARTISTIC_BRANDS)) if (b.includes(a)) return 'Artistico';
   return 'Nicchia';
 }
-
-function shuffleArray<T>(items: T[]): T[] {
+function shuffle<T>(items: T[]): T[] {
   const arr = items.slice();
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -87,8 +72,7 @@ function shuffleArray<T>(items: T[]): T[] {
   }
   return arr;
 }
-
-function sanitizePostgrestToken(token: string): string {
+function sanitizeToken(token: string): string {
   return token
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -96,36 +80,33 @@ function sanitizePostgrestToken(token: string): string {
     .replace(/[^a-z0-9\s-]/g, '')
     .trim();
 }
-
-function buildSearchTerms(rawNotes: string[]): string[][] {
+function noteGroups(rawNotes: string[]): string[][] {
   return rawNotes
-    .map((raw) => {
-      const variants = getNoteSearchVariants(raw);
-      return Array.from(
-        new Set(
-          [raw, ...variants]
-            .map(sanitizePostgrestToken)
-            .filter((v) => v.length >= 2)
-        )
-      ).slice(0, 6);
-    })
-    .filter((group) => group.length > 0);
+    .map((raw) =>
+      Array.from(new Set([raw, ...getNoteSearchVariants(raw)].map(sanitizeToken).filter((v) => v.length >= 2))).slice(0, 6)
+    )
+    .filter((g) => g.length > 0);
 }
-
-function rowMatchesAllNoteGroups(haystack: string, groups: string[][]): boolean {
+function matchesAll(haystack: string, groups: string[][]): boolean {
   const lower = haystack.toLowerCase();
   return groups.every((variants) => variants.some((v) => lower.includes(v)));
 }
-
-function rowMatchesAnyNoteGroup(haystack: string, groups: string[][]): boolean {
+function matchesAny(haystack: string, groups: string[][]): boolean {
   const lower = haystack.toLowerCase();
   return groups.some((variants) => variants.some((v) => lower.includes(v)));
+}
+function motivoPiramide(nome: string, testa: string | null, cuore: string | null, fondo: string | null): string {
+  const parts = [
+    testa ? `testa ${testa}` : null,
+    cuore ? `cuore ${cuore}` : null,
+    fondo ? `fondo ${fondo}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? `${nome}: ${parts.join('; ')}.` : `${nome}: note non dichiarate nel catalogo.`;
 }
 
 export async function POST(req: Request) {
   const auth = await requireUser(req);
-  if ('error' in auth && auth.error) return auth.error;
-
+  if (auth.error) return auth.error;
   try {
     const body = await req.json();
     const mode = body.mode === 'ultranicchia' ? 'ultranicchia' : 'trittico';
@@ -137,295 +118,156 @@ export async function POST(req: Request) {
     const excludedKeys = new Set<string>(Array.isArray(body.excludedKeys) ? body.excludedKeys : []);
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
+    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!supabaseUrl || !supabaseKey) {
       return NextResponse.json({ error: 'Configurazione Supabase mancante.' }, { status: 500 });
     }
-
-    const supabase = createClient(supabaseUrl, supabaseKey, {
-      auth: { persistSession: false },
-    });
+    const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
 
     let resolvedFamily: string | null =
       requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
-
     if (!resolvedFamily && includeNotes.length === 0 && mode === 'trittico') {
-      const poolFam = PURE_FAMILIES.filter((f) => f !== lastFamily);
-      resolvedFamily = poolFam[Math.floor(Math.random() * poolFam.length)] || 'Ambrata';
+      const pool = PURE_FAMILIES.filter((f) => f !== lastFamily);
+      resolvedFamily = pool[Math.floor(Math.random() * pool.length)] || null;
     }
+    const includeGroups = noteGroups(includeNotes);
+    const excludeGroups = noteGroups(excludeNotes);
 
-    const includeGroups = buildSearchTerms(includeNotes);
-    const excludeGroups = buildSearchTerms(excludeNotes);
-
-    // RAMO A: ULTRA-NICCHIA (colonne reali di public.ultranicchia_import)
     if (mode === 'ultranicchia') {
       let query = supabase
         .from('ultranicchia_import')
-        .select(
-          'id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi'
-        )
+        .select('id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi')
         .limit(400);
-
       if (includeGroups.length > 0) {
-        const orExpr = includeGroups[0]
-          .flatMap((v) => [
-            `note_testa.ilike.%${v}%`,
-            `note_cuore.ilike.%${v}%`,
-            `note_fondo.ilike.%${v}%`,
-          ])
-          .join(',');
-        query = query.or(orExpr);
+        query = query.or(
+          includeGroups[0]
+            .flatMap((v) => [`note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`])
+            .join(',')
+        );
       }
-
-      const { data: ultraRows, error: ultraErr } = await query;
-      if (ultraErr) {
-        throw new Error(`Errore query ultranicchia: ${ultraErr.message}`);
-      }
-
-      const validUltra = (ultraRows || []).filter((r: any) => {
+      const { data: rows, error } = await query;
+      if (error) throw new Error(`Errore query ultranicchia: ${error.message}`);
+      const valid = (rows || []).filter((r: any) => {
         if (!r?.brand || !r?.nome) return false;
         const pair = makeScoutPairKey(r.brand, r.nome);
         if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
-
         if (resolvedFamily) {
-          const rawFams = [
-            r.famiglia_originale || '',
-            ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : []),
-          ].filter(Boolean);
-          const canonicalFams = extractCanonicalFamilies(rawFams);
-          if (!canonicalFams.includes(resolvedFamily as any)) {
-            return false;
-          }
+          const rawFams = [r.famiglia_originale || '', ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : [])].filter(Boolean);
+          if (!extractCanonicalFamilies(rawFams).includes(resolvedFamily as any)) return false;
         }
-
-        const notesBlob = `${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
-        if (includeGroups.length > 0 && !rowMatchesAllNoteGroups(notesBlob, includeGroups)) {
-          return false;
-        }
-        if (excludeGroups.length > 0 && rowMatchesAnyNoteGroup(notesBlob, excludeGroups)) {
-          return false;
-        }
+        const blob = `${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
+        if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
+        if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
         return true;
       });
-
-      const picked = shuffleArray(validUltra).slice(0, 3);
-      if (picked.length > 0) {
-        const proposals: ScoutProposal[] = picked.map((r: any) => {
-          const famRaw = [
-            r.famiglia_originale || '',
-            ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : []),
-          ]
+      const proposals: ScoutProposal[] = shuffle(valid)
+        .slice(0, 3)
+        .map((r: any) => {
+          const famRaw = [r.famiglia_originale || '', ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : [])]
             .filter(Boolean)
             .join(', ');
-          const famIt = normalizeFamily(famRaw) || resolvedFamily || 'Legnosa';
-          const summaryParts = [
-            r.note_testa ? `testa ${r.note_testa}` : null,
-            r.note_cuore ? `cuore ${r.note_cuore}` : null,
-            r.note_fondo ? `fondo ${r.note_fondo}` : null,
-          ].filter(Boolean);
-
           return {
             brand: r.brand,
             nome: r.nome,
-            concentrazione: r.concentrazione || 'Extrait de Parfum',
-            famiglia_olfattiva: famIt,
+            concentrazione: r.concentrazione || null,
+            famiglia_olfattiva: normalizeFamily(famRaw) || resolvedFamily,
             naso: r.naso || null,
             note_testa: r.note_testa || null,
             note_cuore: r.note_cuore || null,
             note_fondo: r.note_fondo || null,
-            categoria: 'Ultra-Nicchia',
-            fonte: 'ultranicchia',
-            motivo:
-              summaryParts.length > 0
-                ? `${r.nome}: ${summaryParts.join('; ')}.`
-                : `Creazione ultra-nicchia ${r.brand} presente nel tuo archivio curato.`,
+            categoria: 'Ultra-Nicchia' as ScoutCategory,
+            fonte: 'ultranicchia' as const,
+            motivo: motivoPiramide(r.nome, r.note_testa || null, r.note_cuore || null, r.note_fondo || null),
             url_foto_vetrina: r.immagine_url || null,
           };
         });
-
-        return NextResponse.json({
-          proposals,
-          resolvedFamily,
-          totalMatches: validUltra.length,
-        });
-      }
-
-      return NextResponse.json({
-        proposals: [],
-        resolvedFamily,
-        totalMatches: 0,
-      });
+      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length });
     }
 
-    // RAMO B: IL TRITTICO (catalogo `perfumes`)
     let query = supabase
       .from('perfumes')
-      .select(
-        'id, name, brand, release_year, concentration, rating_value, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url'
-      )
+      .select('id, name, brand, release_year, concentration, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url')
       .order('rating_count', { ascending: false, nullsFirst: false })
       .limit(600);
-
     if (includeGroups.length > 0) {
-      const orClauses = includeGroups[0]
-        .flatMap((v) => [
-          `top_notes.ilike.%${v}%`,
-          `middle_notes.ilike.%${v}%`,
-          `base_notes.ilike.%${v}%`,
-        ])
-        .join(',');
-      query = query.or(orClauses);
+      query = query.or(
+        includeGroups[0]
+          .flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`])
+          .join(',')
+      );
     }
-
     if (resolvedFamily && FAMILY_TO_ACCORDS[resolvedFamily]) {
-      const accordOr = FAMILY_TO_ACCORDS[resolvedFamily]
-        .map((acc) => `main_accords.ilike.%${acc}%`)
-        .join(',');
-      query = query.or(accordOr);
+      query = query.or(FAMILY_TO_ACCORDS[resolvedFamily].map((a) => `main_accords.ilike.%${a}%`).join(','));
     }
-
     const { data: rows, error } = await query;
-    if (error) {
-      throw new Error(`Errore query catalogo: ${error.message}`);
-    }
+    if (error) throw new Error(`Errore query catalogo: ${error.message}`);
 
-    let candidates = (rows || []).filter((r: any) => {
+    const usable = (r: any) => {
       if (!r?.brand || !r?.name) return false;
       const pair = makeScoutPairKey(r.brand, r.name);
-      if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
-
-      const notesBlob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
-      if (includeGroups.length > 0 && !rowMatchesAllNoteGroups(notesBlob, includeGroups)) {
-        return false;
-      }
-      if (excludeGroups.length > 0 && rowMatchesAnyNoteGroup(notesBlob, excludeGroups)) {
-        return false;
-      }
+      return !ownedKeys.has(pair) && !excludedKeys.has(pair);
+    };
+    let candidates = (rows || []).filter((r: any) => {
+      if (!usable(r)) return false;
+      const blob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
+      if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
+      if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
       return true;
     });
-
     if (candidates.length < 3 && includeGroups.length > 1) {
       candidates = (rows || []).filter((r: any) => {
-        if (!r?.brand || !r?.name) return false;
-        const pair = makeScoutPairKey(r.brand, r.name);
-        if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
-        const notesBlob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
-        if (!rowMatchesAnyNoteGroup(notesBlob, includeGroups)) return false;
-        if (excludeGroups.length > 0 && rowMatchesAnyNoteGroup(notesBlob, excludeGroups)) {
-          return false;
-        }
-        return true;
+        if (!usable(r)) return false;
+        const blob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
+        return matchesAny(blob, includeGroups) && !(excludeGroups.length > 0 && matchesAny(blob, excludeGroups));
       });
     }
 
-    const byCategory: Record<'Designer' | 'Nicchia' | 'Artistico', any[]> = {
-      Designer: [],
-      Nicchia: [],
-      Artistico: [],
-    };
-
-    for (const row of candidates) {
-      byCategory[classifyBrand(row.brand)].push(row);
-    }
-
-    const pickedRows: Array<{ row: any; category: ScoutCategory }> = [];
-    const usedPairs = new Set<string>();
-    const categoriesOrder: Array<'Designer' | 'Nicchia' | 'Artistico'> = [
-      'Designer',
-      'Nicchia',
-      'Artistico',
-    ];
-
-    for (const cat of categoriesOrder) {
-      const pool = shuffleArray(byCategory[cat].slice(0, 60));
-      const chosen = pool.find((r) => !usedPairs.has(makeScoutPairKey(r.brand, r.name)));
+    const byCategory: Record<string, any[]> = { Designer: [], Nicchia: [], Artistico: [] };
+    for (const row of candidates) byCategory[classifyBrand(row.brand)].push(row);
+    const picked: Array<{ row: any; category: ScoutCategory }> = [];
+    const used = new Set<string>();
+    for (const cat of ['Designer', 'Nicchia', 'Artistico'] as const) {
+      const chosen = shuffle(byCategory[cat].slice(0, 60)).find(
+        (r) => !used.has(makeScoutPairKey(r.brand, r.name))
+      );
       if (chosen) {
-        usedPairs.add(makeScoutPairKey(chosen.brand, chosen.name));
-        pickedRows.push({ row: chosen, category: cat });
+        used.add(makeScoutPairKey(chosen.brand, chosen.name));
+        picked.push({ row: chosen, category: cat });
       }
     }
-
-    if (pickedRows.length < 3) {
-      const fallbackPool = shuffleArray(candidates.slice(0, 100));
-      for (const row of fallbackPool) {
-        if (pickedRows.length >= 3) break;
+    if (picked.length < 3) {
+      for (const row of shuffle(candidates.slice(0, 100))) {
+        if (picked.length >= 3) break;
         const pair = makeScoutPairKey(row.brand, row.name);
-        if (usedPairs.has(pair)) continue;
-        usedPairs.add(pair);
-        pickedRows.push({ row, category: classifyBrand(row.brand) });
+        if (used.has(pair)) continue;
+        used.add(pair);
+        picked.push({ row, category: classifyBrand(row.brand) });
       }
     }
 
-    const proposals: ScoutProposal[] = pickedRows.map(({ row, category }) => {
-      const topIt = formatPerfumeNote(row.top_notes);
-      const midIt = formatPerfumeNote(row.middle_notes);
-      const baseIt = formatPerfumeNote(row.base_notes);
-      const famIt = normalizeFamily(row.main_accords) || resolvedFamily || 'Ambrata';
-
-      if (!resolvedFamily) resolvedFamily = famIt;
-
-      const summaryParts = [
-        topIt ? `testa ${topIt}` : null,
-        midIt ? `cuore ${midIt}` : null,
-        baseIt ? `fondo ${baseIt}` : null,
-      ].filter(Boolean);
-
+    const proposals: ScoutProposal[] = picked.map(({ row, category }) => {
+      const testa = formatPerfumeNote(row.top_notes) || null;
+      const cuore = formatPerfumeNote(row.middle_notes) || null;
+      const fondo = formatPerfumeNote(row.base_notes) || null;
+      const fam = normalizeFamily(row.main_accords) || resolvedFamily;
+      if (!resolvedFamily && fam) resolvedFamily = fam;
       return {
         brand: row.brand,
         nome: row.name,
-        concentrazione: row.concentration || 'Eau de Parfum',
-        famiglia_olfattiva: famIt,
+        concentrazione: row.concentration || null,
+        famiglia_olfattiva: fam,
         naso: row.perfumers || null,
-        note_testa: topIt || null,
-        note_cuore: midIt || null,
-        note_fondo: baseIt || null,
+        note_testa: testa,
+        note_cuore: cuore,
+        note_fondo: fondo,
         categoria: category,
-        fonte: 'catalogo',
-        motivo:
-          summaryParts.length > 0
-            ? `${row.name}: ${summaryParts.join('; ')}.`
-            : `${row.name} di ${row.brand} (${row.release_year || 'edizione ricercata'}).`,
+        fonte: 'catalogo' as const,
+        motivo: motivoPiramide(row.name, testa, cuore, fondo),
         url_foto_vetrina: null,
       };
     });
-
-    if (proposals.length > 0) {
-      try {
-        const aiPrompt = `Scrivi una micro-descrizione editoriale di 1 frase (max 140 caratteri, in italiano elegante) per ciascuno di questi 3 profumi selezionati per il Trittico (famiglia: ${resolvedFamily || 'mista'}, note richieste: ${includeNotes.join(', ') || 'libere'}):
-${proposals.map((p, i) => `${i + 1}. ${p.brand} - ${p.nome} (${p.categoria}): testa ${p.note_testa || '-'}, cuore ${p.note_cuore || '-'}, fondo ${p.note_fondo || '-'}`).join('\n')}
-Rispondi SOLO con JSON: {"motivi": ["frase 1", "frase 2", "frase 3"]}`;
-
-        const aiRes = await callAIWithFallback<{ motivi?: string[] }>([{ text: aiPrompt }], {
-          jsonMode: true,
-          temperature: 0.5,
-          timeoutMs: 3500,
-          deadline: Date.now() + 4000,
-        });
-
-        const motivi = aiRes.data?.motivi;
-        if (Array.isArray(motivi)) {
-          proposals.forEach((p, idx) => {
-            if (typeof motivi[idx] === 'string' && motivi[idx].trim().length > 10) {
-              p.motivo = motivi[idx].trim();
-            }
-          });
-        }
-      } catch {
-        // Mantieni la descrizione piramidale deterministica
-      }
-    }
-
-    return NextResponse.json({
-      proposals,
-      resolvedFamily,
-      totalMatches: candidates.length,
-    });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length });
   } catch (err: any) {
-    return NextResponse.json(
-      { error: err?.message || 'Errore interno durante la ricerca.' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }
 }

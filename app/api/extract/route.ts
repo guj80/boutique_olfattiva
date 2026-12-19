@@ -4,10 +4,12 @@ import { lookup } from 'dns/promises';
 import { isIP } from 'net';
 import {
   callGeminiWithFallback,
-  callOpenRouterFree,
   extractJsonFromAiText,
   GeminiPart,
 } from '@/lib/gemini-engine';
+import { identifyPhoto } from '@/lib/photo-identity';
+import { findCatalogCandidates } from '@/lib/catalog-candidates';
+import { checkPhotoRate, logAiCall } from '@/lib/ai-ledger';
 import { tavilySearch, tavilyExtract } from '@/lib/web-search';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/supabase';
@@ -566,56 +568,31 @@ async function searchWebByPerfumeName(
   parfumoUrl: string | null;
   fragranticaUrl: string | null;
 }> {
-  const tv = await tavilySearch(
-    `${query} perfume notes pyramid perfumer concentration`,
-    { maxResults: 6, timeoutMs: 6500 }
-  );
-
+  // Tavily solo mirato su dominio ufficiale noto. Dominio ignoto: nessuna
+  // ricerca web a strascico, la ricerca nome resta deterministica su catalogo.
+  const official = getKnownOfficialDomain(query);
+  if (!official) {
+    return { snippet: '', pageUrl: null, via: null, officialUrl: null, parfumoUrl: null, fragranticaUrl: null };
+  }
+  let host = '';
+  try { host = new URL(official).hostname.replace(/^www\./, ''); } catch {}
+  const tv = await tavilySearch(`${query} perfume notes pyramid perfumer concentration`, {
+    maxResults: 5,
+    timeoutMs: 6500,
+    includeDomains: host ? [host] : undefined,
+  });
   if (tv && tv.contextText) {
     const links = pickSourceUrlsFromResults(tv.results, query);
-    const preferred =
-      links.officialUrl || links.parfumoUrl || links.fragranticaUrl || tv.results[0]?.url || null;
     return {
       snippet: tv.contextText.slice(0, 6500),
-      pageUrl: preferred,
+      pageUrl: links.officialUrl || tv.results[0]?.url || null,
       via: 'tavily',
-      ...links,
+      officialUrl: links.officialUrl || official,
+      parfumoUrl: links.parfumoUrl,
+      fragranticaUrl: links.fragranticaUrl,
     };
   }
-
-  const headers: Record<string, string> = { Accept: 'text/plain', 'X-Retain-Images': 'none' };
-  if (process.env.JINA_API_KEY) headers.Authorization = `Bearer ${process.env.JINA_API_KEY}`;
-
-  const res = await fetchTextSafe(
-    `https://s.jina.ai/${encodeURIComponent(`${query} perfume notes perfumer fragrantica parfumo`)}`,
-    { headers },
-    3500,
-    60_000,
-    true
-  );
-  if (!res || !res.ok) {
-    return {
-      snippet: '',
-      pageUrl: null,
-      via: null,
-      officialUrl: null,
-      parfumoUrl: null,
-      fragranticaUrl: null,
-    };
-  }
-
-  const clean = res.text.replace(/!\[[^\]]*\]\([^)]*\)/g, '');
-  const m = clean.match(
-    /https?:\/\/(?:www\.)?(?:fragrantica\.[a-z.]+|parfumo\.com)\/[^\s)\]"']+/i
-  );
-  return {
-    snippet: clean.slice(0, 4800),
-    pageUrl: m ? m[0] : null,
-    via: clean.length > 100 ? 'jina' : null,
-    officialUrl: null,
-    parfumoUrl: m && m[0].includes('parfumo.com') ? m[0] : null,
-    fragranticaUrl: m && m[0].includes('fragrantica.') ? m[0] : null,
-  };
+  return { snippet: '', pageUrl: null, via: null, officialUrl: official, parfumoUrl: null, fragranticaUrl: null };
 }
 
 function getSupabaseServer() {
@@ -764,10 +741,7 @@ function buildDirectDbPayload(
   return {
     nome: cleanN,
     brand: cleanB,
-    concentrazione:
-      canonicalConcentration(dbRecord.concentration) ||
-      concentrationIn ||
-      (isFiftyMlBrand ? 'Extrait de Parfum' : 'Eau de Parfum'),
+    concentrazione: canonicalConcentration(dbRecord.concentration) || concentrationIn || '',
     varianti_rilevate: dbVariants,
     anno_lancio: cleanYear(dbRecord.release_year),
     famiglia_olfattiva: normalizeFamilyServer(dbRecord.main_accords),
@@ -777,9 +751,9 @@ function buildDirectDbPayload(
     note_olfattive: [normT, normC, normF].filter(Boolean).join(', '),
     descrizione_ai: '',
     prezzo_stimato_euro: '',
-    formato_ml: isFiftyMlBrand ? 50 : 100,
-    stagione_ideale: 'Tutte le stagioni',
-    occasione_ideale: 'Versatile',
+    formato_ml: null,
+    stagione_ideale: '',
+    occasione_ideale: '',
     naso: cleanNaso(dbRecord.perfumers),
     voto_longevita: null,
     voto_scia: null,
@@ -795,6 +769,13 @@ function buildDirectDbPayload(
         : null),
     _affidabilita: 'alta',
     _avvertenze: '',
+    _provenienza: {
+      brand: 'catalogo', nome: 'catalogo',
+      concentrazione: dbRecord.concentration ? 'catalogo' : 'non dichiarato',
+      note: 'catalogo', formato_ml: 'non dichiarato',
+      stagione_ideale: 'non dichiarato', occasione_ideale: 'non dichiarato',
+      voti: 'non dichiarati (nessun rating IA)',
+    },
     _v: CACHE_VERSION,
     _modelUsed: dbSourceTable === 'ultranicchia' ? 'ultranicchia-db' : 'catalogo-db',
   };
@@ -854,6 +835,124 @@ export async function POST(req: Request) {
     let pageText = '';
     let foundImage: string | null = null;
     let imageJob: Promise<string | null> | null = null;
+
+    // FOTO: identita' prima, scheda dopo. La foto non genera note:
+    // scheda solo da catalogo dopo lettura etichetta, con candidati e
+    // conferma umana nel draft (mai auto-add).
+    if (mode === 'foto' && image) {
+      const rate = checkPhotoRate((auth as any).user?.id || 'utente');
+      if (!rate.ok) {
+        return fail(`Tetto foto raggiunto (${rate.hourLimit}/ora, ${rate.dayLimit}/giorno).`, 429);
+      }
+      const identityResult = await identifyPhoto(image, {
+        deadlineMs: 14000,
+        hedgeMs: 1200,
+        perCallMs: 7000,
+      });
+      for (const attempt of identityResult.attempts) {
+        await logAiCall(supabase, {
+          userId: (auth as any).user?.id || null,
+          kind: 'photo-identity',
+          provider: attempt.provider,
+          model: attempt.model,
+          ms: attempt.ms,
+          ok: attempt.ok,
+          error: attempt.error || null,
+        });
+      }
+      const id = identityResult.identity;
+      if (!id || !id.brand_leggibile || !id.nome_leggibile) {
+        return NextResponse.json(
+          {
+            error: "Non riesco a leggere Maison e nome dalla foto. Riprova con un'immagine piu nitida o cerca per nome.",
+            identita: id,
+            candidati: [],
+            richiedeConferma: true,
+          },
+          { status: 422 }
+        );
+      }
+      const candidati = await findCatalogCandidates(
+        supabase,
+        id.brand_leggibile,
+        id.nome_leggibile,
+        id.concentrazione_leggibile
+      );
+      const lookup = supabase
+        ? await resolveCatalogPerfume(
+            supabase,
+            `${id.brand_leggibile} ${id.nome_leggibile}`,
+            canonicalConcentration(id.concentrazione_leggibile || '')
+          )
+        : { primary: null, siblingVariants: [], sourceTable: null };
+      if (!lookup.primary || !lookup.sourceTable) {
+        return NextResponse.json(
+          {
+            error: `Letto dalla foto: ${id.brand_leggibile} ${id.nome_leggibile}. Non presente nel catalogo: nessuna scheda inventata, cercalo per nome o incolla il link ufficiale.`,
+            identita: id,
+            candidati,
+            richiedeConferma: true,
+          },
+          { status: 422 }
+        );
+      }
+      const payload = buildDirectDbPayload(
+        lookup.primary,
+        lookup.sourceTable,
+        lookup.siblingVariants,
+        canonicalConcentration(id.concentrazione_leggibile || '')
+      );
+      return NextResponse.json({
+        ...payload,
+        formato_ml: id.formato_ml_leggibile,
+        _identitaFoto: id,
+        _candidati: candidati,
+        _richiedeConferma: true,
+        _provenienza: {
+          ...payload._provenienza,
+          brand: 'foto (testo etichetta) + catalogo',
+          nome: 'foto (testo etichetta) + catalogo',
+          formato_ml: id.formato_ml_leggibile !== null ? 'foto (testo etichetta)' : 'non dichiarato',
+          note: 'catalogo (mai dalla foto)',
+        },
+        _modelUsed: `foto-identita+${payload._modelUsed}`,
+      });
+    }
+
+    // NOME: ricerca zero IA, deterministica su catalogo. Miss = dichiarato,
+    // nessuna scheda generata, nessun grounding.
+    if (mode === 'nome') {
+      const lookup = supabase
+        ? await resolveCatalogPerfume(supabase, searchTarget, concentrationIn)
+        : { primary: null, siblingVariants: [], sourceTable: null };
+      if (lookup.primary && lookup.sourceTable) {
+        const cached = lookup.primary.cached_ai_data;
+        if (
+          cached &&
+          cached.note_testa &&
+          cached._v >= CACHE_VERSION &&
+          cached._affidabilita !== 'bassa' &&
+          cached.brand !== 'Alta Profumeria' &&
+          cached.stagione_ideale !== 'Tutte le stagioni'
+        ) {
+          return NextResponse.json({ ...cached, _modelUsed: 'supabase-verified-cache' });
+        }
+        return NextResponse.json(
+          buildDirectDbPayload(lookup.primary, lookup.sourceTable, lookup.siblingVariants, concentrationIn)
+        );
+      }
+      const official = getKnownOfficialDomain(searchTarget);
+      return NextResponse.json(
+        {
+          error: official
+            ? `Non presente nel catalogo. Dominio ufficiale noto: ${official} - incolla il link del prodotto per la scheda da fonte.`
+            : 'Non presente nel catalogo. Incolla il link ufficiale, Parfumo o Fragrantica per importare la scheda da fonte.',
+          _ricercaNome: 'deterministica-catalogo',
+          _dominioUfficialeNoto: official,
+        },
+        { status: 422 }
+      );
+    }
 
     if (mode === 'nome') {
       const dbLookup = supabase
@@ -1054,21 +1153,10 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
         aiText = res.text;
         modelUsed = res.modelUsed;
       } else {
-        usedGoogleSearch = true;
-        const res = await withTimeout(
-          callGeminiWithFallback(parts, {
-            temperature: 0.1,
-            jsonMode: true,
-            useGoogleSearch: true,
-            onlyGemini: true,
-            timeoutMs: 10000,
-            deadline: aiDeadline,
-            systemInstruction: SYSTEM_PROMPT,
-          }),
-          remaining() - 1000
+        return fail(
+          'Creazione non trovata con certezza nelle fonti. Incolla il link ufficiale, Parfumo o Fragrantica.',
+          422
         );
-        aiText = res.text;
-        modelUsed = res.modelUsed;
       }
     } catch (aiErr) {
       if (dbRecord && dbRecord.brand && dbRecord.name) {
@@ -1083,7 +1171,7 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
           nome: stripBrandFromName(dbText(dbRecord.name), cleanB),
           brand: cleanB,
           concentrazione:
-            canonicalConcentration(dbRecord.concentration) || concentrationIn || 'Eau de Parfum',
+            canonicalConcentration(dbRecord.concentration) || concentrationIn || '',
           varianti_rilevate: dbVariants,
           anno_lancio: cleanYear(dbRecord.release_year),
           famiglia_olfattiva: normalizeFamilyServer(dbRecord.main_accords),
@@ -1093,9 +1181,9 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
           note_olfattive: [normT, normC, normF].filter(Boolean).join(', '),
           descrizione_ai: '',
           prezzo_stimato_euro: '',
-          formato_ml: 100,
-          stagione_ideale: 'Tutte le stagioni',
-          occasione_ideale: 'Versatile',
+          formato_ml: null,
+          stagione_ideale: '',
+          occasione_ideale: '',
           naso: cleanNaso(dbRecord.perfumers),
           voto_longevita: null,
           voto_scia: null,
@@ -1145,53 +1233,7 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
       );
     }
 
-    const noNotes =
-      !toText(parsed.note_testa) && !toText(parsed.note_cuore) && !toText(parsed.note_fondo);
-    if (
-      noNotes &&
-      (webSnippet || pageText) &&
-      (process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY) &&
-      remaining() > 5000
-    ) {
-      try {
-        const sourceMaterial = (pageText || webSnippet).slice(0, 3500);
-        const enrich = await withTimeout(
-          callOpenRouterFree(
-            [
-              {
-                text: `Scheda da completare per "${toText(parsed.brand) || brandIn} ${
-                  toText(parsed.nome) || nomeIn || searchTarget
-                }".
-Estrai note_testa, note_cuore, note_fondo (italiano, separate da virgola) ESCLUSIVAMENTE dalla fonte fornita; se non presenti, lasciale vuote.
-Fonte web:
-${sourceMaterial}
-
-JSON attuale:
-${JSON.stringify(parsed)}`,
-              },
-            ],
-            {
-              systemInstruction: ENRICH_SYSTEM_PROMPT,
-              deadline: t0 + BUDGET_MS - 1500,
-              jsonMode: true,
-            }
-          ),
-          Math.min(5500, remaining() - 1200)
-        );
-        if (enrich) {
-          const e = extractJsonFromAiText<Record<string, any>>(enrich.text);
-          if (toText(e.note_testa) || toText(e.note_cuore) || toText(e.note_fondo)) {
-            parsed = {
-              ...parsed,
-              note_testa: e.note_testa || parsed.note_testa,
-              note_cuore: e.note_cuore || parsed.note_cuore,
-              note_fondo: e.note_fondo || parsed.note_fondo,
-            };
-            modelUsed = `${modelUsed}+enrich`;
-          }
-        }
-      } catch {}
-    }
+    // Seconda chiamata note tagliata: note solo da fonte/catalogo.
 
     const brand = dbText(dbRecord && dbRecord.brand) || toText(parsed.brand, 120);
     let nome = dbText(dbRecord && dbRecord.name) || toText(parsed.nome, 120);
@@ -1217,19 +1259,12 @@ ${JSON.stringify(parsed)}`,
         : { text: '', formats: [] as number[] };
 
     const formatoAi = Number(parsed.formato_ml);
-    const isFiftyMlBrand =
-      /pazzaglia|nasomatto|orto parisi|francesca bianchi|meo fusciuni|filippo sorcinelli|mendittorosa|pekji/i.test(
-        brand
-      );
-    const defaultFormat = isFiftyMlBrand ? 50 : 100;
-
-    const formato = isFiftyMlBrand
-      ? 50
-      : Number.isFinite(formatoAi) && formatoAi >= 25 && formatoAi <= 500
-      ? formatoAi
-      : prezzo.formats.length > 0
-      ? prezzo.formats[0]
-      : defaultFormat;
+    const formato =
+      Number.isFinite(formatoAi) && formatoAi >= 25 && formatoAi <= 500
+        ? formatoAi
+        : prezzo.formats.length > 0
+        ? prezzo.formats[0]
+        : null;
 
     if (!foundImage && imageJob) {
       foundImage = await withTimeout(
@@ -1250,7 +1285,7 @@ ${JSON.stringify(parsed)}`,
       canonicalConcentration(dbRecord && dbRecord.concentration) ||
       canonicalConcentration(parsed.concentrazione) ||
       concentrationIn ||
-      (isFiftyMlBrand ? 'Extrait de Parfum' : 'Eau de Parfum');
+      '';
 
     const aiVariants = Array.isArray(parsed.varianti_rilevate)
       ? parsed.varianti_rilevate
@@ -1293,16 +1328,16 @@ ${JSON.stringify(parsed)}`,
       note_cuore: normCuore,
       note_fondo: normFondo,
       note_olfattive: [normTesta, normCuore, normFondo].filter(Boolean).join(', '),
-      descrizione_ai: toText(parsed.descrizione_ai, 500),
+      descrizione_ai: '',
       prezzo_stimato_euro: prezzo.text,
       formato_ml: formato,
-      stagione_ideale: toText(parsed.stagione_ideale, 60) || 'Tutte le stagioni',
-      occasione_ideale: toText(parsed.occasione_ideale, 60) || 'Versatile',
+      stagione_ideale: '',
+      occasione_ideale: '',
       naso: cleanNaso(dbRecord && dbRecord.perfumers) || cleanNaso(parsed.naso),
-      voto_longevita: toVote(parsed.voto_longevita),
-      voto_scia: toVote(parsed.voto_scia),
-      voto_proiezione: toVote(parsed.voto_proiezione),
-      voto_complessita: toVote(parsed.voto_complessita),
+      voto_longevita: null,
+      voto_scia: null,
+      voto_proiezione: null,
+      voto_complessita: null,
       url_foto_vetrina: foundImage || (dbRecord && dbRecord.immagine_url) || null,
       url_sito_ufficiale: officialUrl || getKnownOfficialDomain(brand),
       url_parfumo: parfumoUrl,
@@ -1313,6 +1348,16 @@ ${JSON.stringify(parsed)}`,
           : null),
       _affidabilita: affidabilita,
       _avvertenze: toText(parsed.avvertenze, 240),
+      _provenienza: {
+        brand: dbRecord ? 'catalogo' : 'fonte pagina',
+        nome: dbRecord ? 'catalogo' : 'fonte pagina',
+        concentrazione: finalConc ? (dbRecord ? 'catalogo' : 'fonte pagina') : 'non dichiarato',
+        note: dbRecord ? 'catalogo/fonte pagina' : 'fonte pagina',
+        formato_ml: formato !== null ? 'fonte pagina' : 'non dichiarato',
+        stagione_ideale: 'non dichiarato',
+        occasione_ideale: 'non dichiarato',
+        voti: 'non dichiarati (nessun rating IA)',
+      },
       _v: CACHE_VERSION,
       _modelUsed: `${sourceTag}+${modelUsed}`,
     };

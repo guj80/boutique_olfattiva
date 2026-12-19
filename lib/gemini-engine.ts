@@ -1,7 +1,8 @@
 // lib/gemini-engine.ts
-// Motore AI multi-provider a cascata (Gemini -> Groq -> OpenRouter free router)
-// con structured output, Google Search Grounding opzionale, blocco anti-allucinazione (onlyGemini),
-// header x-goog-api-key, deadline globale, join delle parts e logging [AtelierLG:AI].
+// Motore IA tagliato: primario gemini-3.5-flash-lite, arbitro/fallback
+// gemini-3.8-flash. Niente catena sequenziale 5 modelli, niente OpenRouter
+// free, niente fallback testuali ciechi, niente Search Grounding.
+// Groq vive solo come hedge foto con immagine allegata (lib/photo-identity).
 
 export type ProviderName = 'gemini' | 'groq' | 'openrouter';
 
@@ -97,14 +98,8 @@ interface ProviderTarget {
 }
 
 const FALLBACK_CHAIN: ProviderTarget[] = [
-  // 1. GEMINI - motore principale
-  { provider: 'gemini', model: 'gemini-3.8-flash' },
   { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
-  // 2. GROQ - fallback alternativo
-  { provider: 'groq', model: 'openai/gpt-oss-20b' },
-  { provider: 'groq', model: 'qwen/qwen3.8-27b' },
-  // 3. OPENROUTER - router gratuito automatico
-  { provider: 'openrouter', model: 'openrouter/free' },
+  { provider: 'gemini', model: 'gemini-3.8-flash' },
 ];
 
 type LogEvent =
@@ -229,12 +224,16 @@ export async function callGeminiDirect(
     throw new ProviderError('GEMINI_API_KEY mancante', 401, false, 'MISSING_API_KEY');
   }
 
-  const generationConfig: Record<string, unknown> = {
-    temperature: options.temperature ?? 0.6,
+  const generationConfig: Record<string, unknown> = {};
+  if (model !== 'gemini-3.5-flash-lite' && options.temperature !== undefined) {
+    generationConfig.temperature = options.temperature;
+  }
+  generationConfig.thinkingConfig = {
+    thinkingLevel: model === 'gemini-3.5-flash-lite' ? 'MINIMAL' : 'LOW',
   };
 
   // Con google_search attivo evitiamo responseMimeType/responseSchema per compatibilità API
-  if (options.jsonMode && !options.useGoogleSearch) {
+  if (options.jsonMode) { // Search Grounding tagliato: useGoogleSearch ignorato
     generationConfig.responseMimeType = 'application/json';
     if (options.responseSchema) {
       generationConfig.responseSchema = options.responseSchema;
@@ -245,10 +244,6 @@ export async function callGeminiDirect(
     contents: [{ role: 'user', parts }],
     generationConfig,
   };
-
-  if (options.useGoogleSearch) {
-    body.tools = [{ google_search: {} }];
-  }
 
   if (options.systemInstruction) {
     body.system_instruction = { parts: [{ text: options.systemInstruction }] };
@@ -392,25 +387,8 @@ export async function callGroqDirect(
   );
 }
 
-export async function callOpenRouterDirect(
-  model: string,
-  parts: AIPart[],
-  options: AICallOptions,
-  timeoutMs: number
-): Promise<string> {
-  return callOpenAICompatible(
-    'https://openrouter.ai/api/v1/chat/completions',
-    process.env.OPENROUTER_API_KEY,
-    'OPENROUTER_API_KEY',
-    model,
-    parts,
-    options,
-    timeoutMs,
-    {
-      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
-      'X-Title': 'Atelier LG',
-    }
-  );
+export async function callOpenRouterDirect(..._args: any[]): Promise<string> {
+  throw new ProviderError('OpenRouter tagliato: non piu usato', 410, false, 'ERROR');
 }
 
 // ==========================================
@@ -551,29 +529,6 @@ export function extractJsonFromAiText<T = unknown>(text: string): T {
   return JSON.parse(cleaned) as T;
 }
 
-export async function callOpenRouterFree(
-  partsOrPrompt: AIPart[] | string,
-  systemPromptOrOptions?: string | (AICallOptions & { json?: boolean }),
-  maybeOptions?: AICallOptions & { json?: boolean }
-): Promise<{ text: string; modelUsed: string }> {
-  const parts: AIPart[] =
-    typeof partsOrPrompt === 'string' ? [{ text: partsOrPrompt }] : partsOrPrompt;
-
-  const systemInstruction =
-    typeof systemPromptOrOptions === 'string' ? systemPromptOrOptions : undefined;
-  const rawOptions =
-    typeof systemPromptOrOptions === 'string' ? (maybeOptions ?? {}) : (systemPromptOrOptions ?? {});
-
-  const options: AICallOptions = {
-    ...rawOptions,
-    systemInstruction: rawOptions.systemInstruction ?? systemInstruction,
-    jsonMode: rawOptions.jsonMode ?? rawOptions.json,
-  };
-
-  const remaining = options.deadline ? Math.max(1000, options.deadline - Date.now()) : 8000;
-  const timeoutMs = Math.min(options.timeoutMs ?? 8000, remaining);
-  const model = 'openrouter/free';
-
-  const text = await callOpenRouterDirect(model, parts, options, timeoutMs);
-  return { text, modelUsed: model };
+export async function callOpenRouterFree(..._args: any[]): Promise<{ text: string; modelUsed: string }> {
+  throw new Error('OpenRouter free tagliato: seconda chiamata note rimossa');
 }
