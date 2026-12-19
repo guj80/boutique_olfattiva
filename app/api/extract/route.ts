@@ -253,9 +253,9 @@ function cleanNaso(v: unknown): string | null {
   return s;
 }
 
-function normalizeFamilyServer(raw?: string | null): string {
+function normalizeFamilyServer(raw?: string | null): string | null {
   const s = (raw || '').toLowerCase().trim();
-  if (!s) return 'Legnosa';
+  if (!s) return null;
   if (s.includes('marin') || s.includes('acquat') || s.includes('ozon') || s.includes('aquat'))
     return 'Marina';
   if (s.includes('gourmand') || s.includes('vanigl') || s.includes('dolce') || s.includes('sweet'))
@@ -283,10 +283,12 @@ function normalizeFamilyServer(raw?: string | null): string {
     return 'Ambrata';
   if (s.includes('floreal') || s.includes('fiorit') || s.includes('floral')) return 'Floreale';
   if (s.includes('aromatic') || s.includes('fouger') || s.includes('fougèr')) return 'Aromatica';
-  return 'Legnosa';
+  if (s.includes('legnos') || s.includes('woody') || s.includes('oud') || s.includes('bois'))
+    return 'Legnosa';
+  return null;
 }
 
-function pickFamily(aiValue: unknown, dbAccords?: string | null): string {
+function pickFamily(aiValue: unknown, dbAccords?: string | null): string | null {
   const s = toText(aiValue, 40);
   const exact = (PURE_FAMILIES as readonly string[]).find(
     (f) => f.toLowerCase() === s.toLowerCase()
@@ -878,44 +880,16 @@ export async function POST(req: Request) {
         id.nome_leggibile,
         id.concentrazione_leggibile
       );
-      const lookup = supabase
-        ? await resolveCatalogPerfume(
-            supabase,
-            `${id.brand_leggibile} ${id.nome_leggibile}`,
-            canonicalConcentration(id.concentrazione_leggibile || '')
-          )
-        : { primary: null, siblingVariants: [], sourceTable: null };
-      if (!lookup.primary || !lookup.sourceTable) {
-        return NextResponse.json(
-          {
-            error: `Letto dalla foto: ${id.brand_leggibile} ${id.nome_leggibile}. Non presente nel catalogo: nessuna scheda inventata, cercalo per nome o incolla il link ufficiale.`,
-            identita: id,
-            candidati,
-            richiedeConferma: true,
-          },
-          { status: 422 }
-        );
-      }
-      const payload = buildDirectDbPayload(
-        lookup.primary,
-        lookup.sourceTable,
-        lookup.siblingVariants,
-        canonicalConcentration(id.concentrazione_leggibile || '')
-      );
+      // Scheda solo dopo conferma umana del candidato (flusso Scanner:
+      // /api/photo-identity -> scelta -> ricerca catalogo per nome).
+      // Qui nessuna scheda, nessuna nota, nessun auto-add.
       return NextResponse.json({
-        ...payload,
-        formato_ml: id.formato_ml_leggibile,
-        _identitaFoto: id,
-        _candidati: candidati,
-        _richiedeConferma: true,
-        _provenienza: {
-          ...payload._provenienza,
-          brand: 'foto (testo etichetta) + catalogo',
-          nome: 'foto (testo etichetta) + catalogo',
-          formato_ml: id.formato_ml_leggibile !== null ? 'foto (testo etichetta)' : 'non dichiarato',
-          note: 'catalogo (mai dalla foto)',
-        },
-        _modelUsed: `foto-identita+${payload._modelUsed}`,
+        identita: id,
+        candidati,
+        richiedeConferma: true,
+        autoAdd: false,
+        noteGenerateDallaFoto: false,
+        _modelUsed: 'foto-identita',
       });
     }
 

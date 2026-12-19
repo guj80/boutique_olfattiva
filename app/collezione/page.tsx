@@ -305,9 +305,11 @@ export default function CollezionePage() {
       const payload = {
         brand: enriched.brand || item.brand,
         nome: enriched.nome || item.nome,
-        concentrazione: enriched.concentrazione || item.concentrazione || 'Eau de Parfum',
+        concentrazione: enriched.concentrazione || item.concentrazione || null,
         famiglia_olfattiva:
-          normalizeFamily(enriched.famiglia_olfattiva || item.famiglia_olfattiva) || 'Ambrata',
+          enriched.famiglia_olfattiva || item.famiglia_olfattiva
+            ? normalizeFamily(enriched.famiglia_olfattiva || item.famiglia_olfattiva)
+            : null,
         naso: enriched.naso || item.naso || null,
         anno_lancio: enriched.anno_lancio ? Number(enriched.anno_lancio) || null : null,
         note_testa: noteTesta,
@@ -315,9 +317,13 @@ export default function CollezionePage() {
         note_fondo: noteFondo,
         note_olfattive: unifiedNotes,
         prezzo_stimato_euro: enriched.prezzo_stimato_euro || null,
-        formato_ml: Number(enriched.formato_ml) || 100,
+        formato_ml: enriched.formato_ml ? Number(enriched.formato_ml) || null : null,
         stagione_ideale: enriched.stagione_ideale || null,
         occasione_ideale: enriched.occasione_ideale || null,
+        voto_longevita: enriched.voto_longevita ? Number(enriched.voto_longevita) || null : null,
+        voto_scia: enriched.voto_scia ? Number(enriched.voto_scia) || null : null,
+        voto_proiezione: enriched.voto_proiezione ? Number(enriched.voto_proiezione) || null : null,
+        voto_complessita: enriched.voto_complessita ? Number(enriched.voto_complessita) || null : null,
         url_foto_vetrina:
           (typeof enriched.url_foto_vetrina === 'string' &&
           enriched.url_foto_vetrina.startsWith('http')

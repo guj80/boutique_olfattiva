@@ -43,6 +43,39 @@ type RecentScannerItem = {
   concentration: string;
 };
 
+// Candidato catalogo proposto dopo la lettura foto: la scheda si compila
+// solo dopo la conferma umana di uno di questi. Mai auto-add.
+type PhotoCandidate = {
+  id: string;
+  source: 'ultranicchia' | 'catalogo' | 'collezione';
+  brand: string;
+  nome: string;
+  concentrazione: string | null;
+  anno: number | null;
+  score: number;
+  motivo: string;
+};
+
+type PhotoIdentity = {
+  brand_leggibile: string | null;
+  nome_leggibile: string | null;
+  concentrazione_leggibile: string | null;
+  formato_ml_leggibile: number | null;
+  testo_letto?: string;
+} | null;
+
+// Assente resta assente: nessun default inventato in UI o in salvataggio.
+function numOrNull(v: unknown): number | null {
+  const n = Number(v);
+  return v === null || v === undefined || v === '' || !Number.isFinite(n) || n === 0
+    ? null
+    : n;
+}
+function textOrNull(v: unknown): string | null {
+  const t = typeof v === 'string' ? v.trim() : '';
+  return t ? t : null;
+}
+
 const SCANNER_HISTORY_KEY = 'atelier_lg_scanner_history_v1';
 
 const PURE_FAMILIES = [
@@ -133,6 +166,9 @@ export default function ScannerPage() {
   const [syncingBottleDb, setSyncingBottleDb] = useState(false);
 
   const [draft, setDraft] = useState<Partial<Profumo> | null>(null);
+  const [photoIdentity, setPhotoIdentity] = useState<PhotoIdentity>(null);
+  const [photoCandidates, setPhotoCandidates] = useState<PhotoCandidate[] | null>(null);
+  const [confirmingCandidateId, setConfirmingCandidateId] = useState<string | null>(null);
   const [detectedVariants, setDetectedVariants] = useState<string[]>([]);
   const [modelSource, setModelSource] = useState<string>('');
   const [sourceLinks, setSourceLinks] = useState<{
@@ -315,7 +351,10 @@ export default function ScannerPage() {
     e.target.value = '';
   }
 
-  async function runExtraction(overridePayload?: Record<string, any>) {
+  async function runExtraction(
+    overridePayload?: Record<string, any>,
+    opts?: { keepPhotoCandidates?: boolean }
+  ) {
     if (!overridePayload) {
       if (mode === 'url' && !inputUrl.trim()) {
         showToast('Inserisci un link ufficiale valido.', 'error');
@@ -333,6 +372,10 @@ export default function ScannerPage() {
 
     setExtracting(true);
     setDraft(null);
+    if (!opts?.keepPhotoCandidates) {
+      setPhotoIdentity(null);
+      setPhotoCandidates(null);
+    }
     setDetectedVariants([]);
     setSourceLinks({ official: null, parfumo: null, fragrantica: null });
     setBottleStudioOpen(false);
@@ -361,7 +404,23 @@ export default function ScannerPage() {
 
       const data = await res.json();
       if (!res.ok) {
+        // Anche in errore il server puo' restituire identita' e candidati:
+        // si mostrano per la scelta umana, nessuna scheda viene creata.
+        if (Array.isArray(data.candidati) || data.identita) {
+          setPhotoIdentity(data.identita || null);
+          setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati : []);
+        }
         throw new Error(data.error || "Errore durante l'estrazione dei dati.");
+      }
+
+      // Conferma umana richiesta (foto): candidati visibili, scheda solo
+      // dopo la scelta. Mai draft automatico da questa risposta.
+      const pendingCandidates = data._candidati || data.candidati;
+      if (data._richiedeConferma || data.richiedeConferma || Array.isArray(pendingCandidates)) {
+        setPhotoIdentity(data._identitaFoto || data.identita || null);
+        setPhotoCandidates(Array.isArray(pendingCandidates) ? pendingCandidates : []);
+        showToast('Scegli il candidato corretto: nessuna scheda creata finora.');
+        return;
       }
 
       const extractedBrand = String(data.brand || '').trim();
@@ -390,32 +449,32 @@ export default function ScannerPage() {
         setRawBottleSource(officialPhoto);
       }
 
-      const extractedConc = data.concentrazione || 'Eau de Parfum';
+      const extractedConc = textOrNull(data.concentrazione);
       const extractedDraft: Partial<Profumo> = {
         nome: extractedName,
         brand: extractedBrand,
         concentrazione: extractedConc,
-        famiglia_olfattiva: data.famiglia_olfattiva || 'Legnosa',
-        naso: data.naso || '',
-        note_testa: data.note_testa || '',
-        note_cuore: data.note_cuore || '',
-        note_fondo: data.note_fondo || '',
-        note_olfattive: data.note_olfattive || '',
+        famiglia_olfattiva: textOrNull(data.famiglia_olfattiva),
+        naso: textOrNull(data.naso),
+        note_testa: textOrNull(data.note_testa),
+        note_cuore: textOrNull(data.note_cuore),
+        note_fondo: textOrNull(data.note_fondo),
+        note_olfattive: textOrNull(data.note_olfattive),
         descrizione_ai: '',
-        prezzo_stimato_euro: data.prezzo_stimato_euro || '',
-        formato_ml: Number(data.formato_ml) || 100,
-        stagione_ideale: data.stagione_ideale || 'Tutte le stagioni',
-        occasione_ideale: data.occasione_ideale || 'Versatile',
-        voto_longevita: Number(data.voto_longevita) || 8,
-        voto_scia: Number(data.voto_scia) || 8,
-        voto_proiezione: Number(data.voto_proiezione) || 8,
-        voto_complessita: Number(data.voto_complessita) || 8,
+        prezzo_stimato_euro: textOrNull(data.prezzo_stimato_euro),
+        formato_ml: numOrNull(data.formato_ml),
+        stagione_ideale: textOrNull(data.stagione_ideale),
+        occasione_ideale: textOrNull(data.occasione_ideale),
+        voto_longevita: numOrNull(data.voto_longevita),
+        voto_scia: numOrNull(data.voto_scia),
+        voto_proiezione: numOrNull(data.voto_proiezione),
+        voto_complessita: numOrNull(data.voto_complessita),
         url_foto_vetrina: storedBottle || null,
         note_mouche: '',
         note_pelle: '',
       };
 
-      pushRecentSearch(extractedBrand, extractedName, extractedConc);
+      pushRecentSearch(extractedBrand, extractedName, extractedConc || '');
       setDetectedVariants(
         Array.isArray(data.varianti_rilevate) ? data.varianti_rilevate.map(String) : []
       );
@@ -425,6 +484,8 @@ export default function ScannerPage() {
         parfumo: typeof data.url_parfumo === 'string' ? data.url_parfumo : null,
         fragrantica: typeof data.url_fragrantica === 'string' ? data.url_fragrantica : null,
       });
+      setPhotoIdentity(null);
+      setPhotoCandidates(null);
       setDraft(extractedDraft);
       setCustomAura(resolveAura(extractedDraft.famiglia_olfattiva, extractedDraft.nome));
       showToast(
@@ -439,8 +500,71 @@ export default function ScannerPage() {
     }
   }
 
+  // Foto: identita' prima. /api/photo-identity restituisce solo lettura
+  // etichetta + max 3 candidati motivati. Nessuna scheda, nessun salvataggio.
+  async function runPhotoIdentity() {
+    if (!imagePreview) {
+      showToast("Scatta una foto o seleziona un'immagine.", 'error');
+      return;
+    }
+    setExtracting(true);
+    setDraft(null);
+    setPhotoIdentity(null);
+    setPhotoCandidates(null);
+    try {
+      const res = await apiFetch('/api/photo-identity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: imagePreview, mimeType: imageMime }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Lettura foto non riuscita.');
+      }
+      setPhotoIdentity(data.identita || null);
+      setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0, 3) : []);
+      if (!data.identita?.brand_leggibile || !data.identita?.nome_leggibile) {
+        showToast(
+          "Non riesco a leggere Maison e nome dalla foto. Riprova con un'immagine piu nitida o cerca per nome.",
+          'error'
+        );
+      } else if (!Array.isArray(data.candidati) || data.candidati.length === 0) {
+        showToast('Letto dalla foto, ma nessun candidato in catalogo: nessuna scheda inventata.', 'error');
+      } else {
+        showToast('Scegli il candidato corretto: nessuna scheda creata finora.');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Impossibile leggere la foto.', 'error');
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  // Scelta umana esplicita: solo ora si chiede la scheda da catalogo.
+  async function confirmCandidate(candidate: PhotoCandidate) {
+    setConfirmingCandidateId(candidate.id);
+    try {
+      await runExtraction(
+        {
+          brand: candidate.brand,
+          nome: candidate.nome,
+          concentration: candidate.concentrazione || '',
+          fromCatalogPick: true,
+          confermaCandidatoFoto: true,
+        },
+        { keepPhotoCandidates: true }
+      );
+    } finally {
+      setConfirmingCandidateId(null);
+    }
+  }
+
   function handleExtract(e?: React.FormEvent) {
     if (e) e.preventDefault();
+    if (mode === 'photo') {
+      void runPhotoIdentity();
+      return;
+    }
     void runExtraction();
   }
 
@@ -548,22 +672,24 @@ export default function ScannerPage() {
       const fullPayload: Record<string, any> = {
         nome: cleanNome,
         brand: cleanBrand,
-        concentrazione: (draft.concentrazione || '').trim(),
-        famiglia_olfattiva: draft.famiglia_olfattiva || 'Legnosa',
-        naso: draft.naso && draft.naso.trim() ? draft.naso.trim() : null,
-        note_testa: (draft.note_testa || '').trim(),
-        note_cuore: (draft.note_cuore || '').trim(),
-        note_fondo: (draft.note_fondo || '').trim(),
-        note_olfattive: unifiedNotes,
+        // Null espliciti: l'assente resta assente anche contro i DEFAULT
+        // di colonna nel database (formato/concentrazione/voti).
+        concentrazione: textOrNull(draft.concentrazione),
+        famiglia_olfattiva: textOrNull(draft.famiglia_olfattiva),
+        naso: textOrNull(draft.naso),
+        note_testa: textOrNull(draft.note_testa),
+        note_cuore: textOrNull(draft.note_cuore),
+        note_fondo: textOrNull(draft.note_fondo),
+        note_olfattive: textOrNull(unifiedNotes),
         descrizione_ai: '',
-        prezzo_stimato_euro: (draft.prezzo_stimato_euro || '').trim(),
-        formato_ml: Number(draft.formato_ml) || 100,
-        stagione_ideale: draft.stagione_ideale || 'Tutte le stagioni',
-        occasione_ideale: draft.occasione_ideale || 'Versatile',
-        voto_longevita: Number(draft.voto_longevita) || 8,
-        voto_scia: Number(draft.voto_scia) || 8,
-        voto_proiezione: Number(draft.voto_proiezione) || 8,
-        voto_complessita: Number(draft.voto_complessita) || 8,
+        prezzo_stimato_euro: textOrNull(draft.prezzo_stimato_euro),
+        formato_ml: numOrNull(draft.formato_ml),
+        stagione_ideale: textOrNull(draft.stagione_ideale),
+        occasione_ideale: textOrNull(draft.occasione_ideale),
+        voto_longevita: numOrNull(draft.voto_longevita),
+        voto_scia: numOrNull(draft.voto_scia),
+        voto_proiezione: numOrNull(draft.voto_proiezione),
+        voto_complessita: numOrNull(draft.voto_complessita),
         url_foto_vetrina: finalBottleUrl,
         stato: destination,
         note_mouche: draft.note_mouche || null,
@@ -631,9 +757,17 @@ export default function ScannerPage() {
           {
             nome: fullPayload.nome,
             brand: fullPayload.brand,
+            concentrazione: fullPayload.concentrazione,
             famiglia_olfattiva: fullPayload.famiglia_olfattiva,
             naso: fullPayload.naso,
             note_olfattive: fullPayload.note_olfattive,
+            formato_ml: fullPayload.formato_ml,
+            stagione_ideale: fullPayload.stagione_ideale,
+            occasione_ideale: fullPayload.occasione_ideale,
+            voto_longevita: fullPayload.voto_longevita,
+            voto_scia: fullPayload.voto_scia,
+            voto_proiezione: fullPayload.voto_proiezione,
+            voto_complessita: fullPayload.voto_complessita,
             url_foto_vetrina: finalBottleUrl,
             stato: destination,
           },
@@ -912,6 +1046,91 @@ export default function ScannerPage() {
         )}
       </section>
 
+      {photoCandidates !== null && !draft && (
+        <section
+          style={{ borderColor: `${aura.primary}45` }}
+          className="mt-6 rounded-[28px] border bg-[#1E1428]/95 p-5 sm:p-6 space-y-4 shadow-2xl"
+          aria-label="Candidati dal catalogo, conferma richiesta"
+        >
+          <div className="space-y-1">
+            <span
+              style={{ color: aura.primary }}
+              className="font-mono text-[10px] uppercase tracking-wider"
+            >
+              Lettura foto — conferma richiesta
+            </span>
+            <h2 className="font-serif text-xl text-[#F6EFE4] break-words">
+              {photoIdentity?.brand_leggibile || 'Maison non dichiarata'} —{' '}
+              {photoIdentity?.nome_leggibile || 'nome non dichiarato'}
+            </h2>
+            <p className="text-xs text-[#B8A9C9]">
+              Concentrazione letta: {photoIdentity?.concentrazione_leggibile || 'non dichiarato'}
+              {' · '}Formato letto:{' '}
+              {photoIdentity?.formato_ml_leggibile
+                ? `${photoIdentity.formato_ml_leggibile} ml`
+                : 'non dichiarato'}
+            </p>
+            <p className="text-xs text-[#B8A9C9]">
+              Nessuna scheda creata e niente salvato. La scheda si compila solo dopo la tua
+              conferma di un candidato.
+            </p>
+          </div>
+
+          {photoCandidates.length === 0 ? (
+            <p className="rounded-2xl border border-white/10 bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4]">
+              Nessun candidato in catalogo per questa lettura. Nessuna scheda inventata: cerca
+              per nome o incolla il link ufficiale.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {photoCandidates.slice(0, 3).map((candidate) => (
+                <li
+                  key={candidate.id}
+                  className="rounded-2xl border border-white/10 bg-[#140D1C] p-4 space-y-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#F6EFE4] break-words">
+                        {candidate.brand} — {candidate.nome}
+                      </p>
+                      <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
+                        {candidate.source} · score {candidate.score} · concentrazione{' '}
+                        {candidate.concentrazione || 'non dichiarato'} · anno{' '}
+                        {candidate.anno || 'non dichiarato'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={extracting || confirmingCandidateId !== null}
+                      onClick={() => void confirmCandidate(candidate)}
+                      style={{ backgroundColor: aura.primary }}
+                      className="shrink-0 rounded-full px-4 py-2 text-xs font-bold text-[#140D1C] transition hover:opacity-90 disabled:opacity-50"
+                    >
+                      {confirmingCandidateId === candidate.id
+                        ? 'Compilo la scheda...'
+                        : 'Conferma questo'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-[#B8A9C9] break-words">Motivo: {candidate.motivo}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <button
+            type="button"
+            disabled={extracting}
+            onClick={() => {
+              setPhotoCandidates(null);
+              setPhotoIdentity(null);
+            }}
+            className="rounded-full px-4 py-2 text-xs font-semibold text-[#B8A9C9] hover:text-[#F6EFE4] disabled:opacity-50"
+          >
+            Nessuno di questi — annulla
+          </button>
+        </section>
+      )}
+
       {draft && (
         <section
           style={{ borderColor: `${aura.primary}45` }}
@@ -1189,14 +1408,23 @@ export default function ScannerPage() {
                   Famiglia Pura
                 </label>
                 <select
-                  value={draft.famiglia_olfattiva || 'Legnosa'}
+                  value={draft.famiglia_olfattiva || ''}
                   onChange={(e) => {
                     const nextFam = e.target.value;
-                    setDraft({ ...draft, famiglia_olfattiva: nextFam });
-                    setCustomAura(resolveAura(nextFam, draft.nome));
+                    setDraft({ ...draft, famiglia_olfattiva: nextFam || null });
+                    setCustomAura(resolveAura(nextFam || null, draft.nome));
                   }}
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 >
+                  <option value="" className="bg-[#140D1C]">
+                    non dichiarato
+                  </option>
+                  {draft.famiglia_olfattiva &&
+                    !(PURE_FAMILIES as readonly string[]).includes(draft.famiglia_olfattiva) && (
+                      <option value={draft.famiglia_olfattiva} className="bg-[#140D1C]">
+                        {draft.famiglia_olfattiva}
+                      </option>
+                    )}
                   {PURE_FAMILIES.map((f) => (
                     <option key={f} value={f} className="bg-[#140D1C]">
                       {f}
@@ -1217,7 +1445,7 @@ export default function ScannerPage() {
                     type="text"
                     value={draft.naso || ''}
                     onChange={(e) => setDraft({ ...draft, naso: e.target.value })}
-                    placeholder="Non dichiarato"
+                    placeholder="non dichiarato"
                     className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] pl-8 pr-3 py-2 text-xs text-[#F6EFE4]"
                   />
                 </div>
@@ -1233,7 +1461,7 @@ export default function ScannerPage() {
                   type="text"
                   value={draft.concentrazione || ''}
                   onChange={(e) => setDraft({ ...draft, concentrazione: e.target.value })}
-                  placeholder="Es. Extrait de Parfum"
+                  placeholder="non dichiarato"
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
               </div>
@@ -1243,11 +1471,12 @@ export default function ScannerPage() {
                 </label>
                 <input
                   type="number"
-                  min={15}
+                  min={1}
                   max={500}
-                  value={draft.formato_ml ?? 100}
+                  value={draft.formato_ml ?? ''}
+                  placeholder="non dichiarato"
                   onChange={(e) =>
-                    setDraft({ ...draft, formato_ml: Number(e.target.value) || 100 })
+                    setDraft({ ...draft, formato_ml: numOrNull(e.target.value) })
                   }
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
@@ -1262,7 +1491,7 @@ export default function ScannerPage() {
                   onChange={(e) =>
                     setDraft({ ...draft, prezzo_stimato_euro: e.target.value })
                   }
-                  placeholder="Es. 50ml: €145"
+                  placeholder="non dichiarato"
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
               </div>
@@ -1276,6 +1505,7 @@ export default function ScannerPage() {
                 <input
                   type="text"
                   value={draft.note_testa || ''}
+                  placeholder="non dichiarato"
                   onChange={(e) => setDraft({ ...draft, note_testa: e.target.value })}
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
@@ -1287,6 +1517,7 @@ export default function ScannerPage() {
                 <input
                   type="text"
                   value={draft.note_cuore || ''}
+                  placeholder="non dichiarato"
                   onChange={(e) => setDraft({ ...draft, note_cuore: e.target.value })}
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
@@ -1298,10 +1529,20 @@ export default function ScannerPage() {
                 <input
                   type="text"
                   value={draft.note_fondo || ''}
+                  placeholder="non dichiarato"
                   onChange={(e) => setDraft({ ...draft, note_fondo: e.target.value })}
                   className="w-full rounded-[14px] border border-white/10 bg-[#140D1C] px-3 py-2 text-xs text-[#F6EFE4]"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-2xl border border-white/10 bg-[#140D1C]/80 px-4 py-3 text-xs text-[#B8A9C9]">
+              <span>Stagione: {draft.stagione_ideale || 'non dichiarato'}</span>
+              <span>Occasione: {draft.occasione_ideale || 'non dichiarato'}</span>
+              <span>Longevita: {draft.voto_longevita ?? 'non dichiarato'}</span>
+              <span>Scia: {draft.voto_scia ?? 'non dichiarato'}</span>
+              <span>Proiezione: {draft.voto_proiezione ?? 'non dichiarato'}</span>
+              <span>Complessita: {draft.voto_complessita ?? 'non dichiarato'}</span>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-4 border-t border-white/10">
