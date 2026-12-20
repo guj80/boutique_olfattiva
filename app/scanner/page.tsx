@@ -1007,7 +1007,7 @@ export default function ScannerPage() {
               <p className="font-mono text-[10px] uppercase tracking-wider" style={{color:aura.primary}}>
                 {identityState==='forte'?'Corrispondenza forte':identityState==='plausibile'?'Da verificare':'Nessun candidato'} · conferma tua
               </p>
-              <h2 className="truncate text-base font-semibold text-[#F6EFE4]">{photoIdentity?.brand_leggibile||'Maison non letta'} — {photoIdentity?.nome_leggibile||'nome non letto'}</h2>
+              <h2 className="break-words text-base font-semibold text-[#F6EFE4]">{identityMode==='name'?'Ricerca':identityMode==='url'?'Dal link':'Letto'}: {[photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' — ')||'nome non letto'}</h2>
               <p className="text-xs text-[#B8A9C9]">{photoIdentity?.concentrazione_leggibile||'concentrazione non dichiarata'}{photoIdentity?.formato_ml_leggibile?` · ${photoIdentity.formato_ml_leggibile} ml`:''} · {identityReason}</p>
               {identitySource&&<p className="text-[11px] text-[#B8A9C9]/80">{identitySource}. Niente salvato.</p>}
             </div>
@@ -1017,10 +1017,10 @@ export default function ScannerPage() {
           ):(
             <ul className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#140D1C]">
               {photoCandidates.slice(0,3).map(c=>(
-                <li key={c.id} className="flex items-center gap-3 px-3 py-2.5">
+                <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-[#F6EFE4]">{c.brand} — {c.nome}</p>
-                    <p className="truncate text-[11px] text-[#B8A9C9]">{c.concentrazione||'concentrazione non dichiarata'}{c.anno?` · ${c.anno}`:''} · {c.motivo}</p>
+                    <p className="break-words text-sm font-semibold text-[#F6EFE4]">{c.brand} — {c.nome}</p>
+                    <p className="break-words text-[11px] leading-relaxed text-[#B8A9C9]">{c.concentrazione||'concentrazione non dichiarata'}{c.anno?` · ${c.anno}`:''} · {c.motivo}</p>
                     {(c.differenze||[]).map(d=><p key={d} className="text-[11px] text-amber-200/90">{d}</p>)}
                   </div>
                   <button type="button" disabled={extracting||confirmingCandidateId!==null} onClick={()=>void confirmCandidate(c)} style={{backgroundColor:aura.primary}} className="min-h-11 shrink-0 rounded-full px-4 text-xs font-bold text-[#140D1C] disabled:opacity-50">{confirmingCandidateId===c.id?'Attendi':'Conferma'}</button>
