@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useId, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -231,15 +230,6 @@ export default function LoginPage() {
           </form>
         </div>
 
-        <p className="mt-7 text-center text-xs text-[#B8A9C9]/70">
-          Nuovo profilo?{' '}
-          <Link
-            href="/signup"
-            className="font-semibold text-[#EEF2F4] underline-offset-4 hover:underline"
-          >
-            Crea accesso
-          </Link>
-        </p>
       </div>
     </main>
   );

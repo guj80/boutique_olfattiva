@@ -31,7 +31,7 @@ const MAX_QUERY_LEN = 160;
 const MAX_URL_LEN = 2048;
 const MAX_IMAGE_B64_CHARS = 7_000_000;
 const ALLOWED_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
-const CACHE_VERSION = 6;
+const CACHE_VERSION = 7;
 
 const KNOWN_OFFICIAL_DOMAINS: Record<string, string> = {
   'lorenzo pazzaglia': 'https://www.lorenzopazzaglia.com',
@@ -101,14 +101,14 @@ IDENTIFICAZIONE E CONCENTRAZIONI
 DATI
 - Note: in italiano, ingredienti singoli separati da virgola, senza "note di" e senza ripetizioni.
 - PIRAMIDE LINEARE: se la fonte elenca le note in un unico elenco senza dividerle in Testa, Cuore e Fondo, NON lasciare vuoti i campi: prendi esattamente quelle note (senza inventarne altre) e distribuiscile nei 3 strati per volatilità (agrumi/frutti/freschi/alcolici in note_testa; fiori/miele/tabacco/spezie calde in note_cuore; legni/oud/muschi/resine/cuoio/vaniglia in note_fondo), senza ripetere la stessa nota in due strati.
-- "famiglia_olfattiva": UNA parola tra Agrumata, Aromatica, Marina, Floreale, Fruttata, Verde, Speziata, Legnosa, Ambrata, Gourmand, Cuoiata, Muschiata.
+- "famiglia_olfattiva": UNA parola tra Agrumata, Aromatica, Marina, Floreale, Fruttata, Verde, Speziata, Legnosa, Ambrata, Gourmand, Cuoiata, Muschiata SOLO se la famiglia o gli accordi sono scritti nelle fonti; altrimenti "".
 - "prezzo_stimato_euro": lascia SEMPRE "" a meno che il prezzo esatto in euro non sia scritto esplicitamente nel tag <pagina>.
-- "formato_ml": il formato standard principale della Maison in ml se noto dalle fonti, altrimenti null.
+- "formato_ml": SOLO se il formato in ml di QUESTO prodotto e' scritto esplicitamente nelle fonti; mai il formato standard presunto della Maison. Altrimenti null.
 - "anno_lancio": anno di uscita se scritto nelle fonti, altrimenti null.
 - "naso": profumiere/i creatore/i dichiarati nelle fonti, altrimenti "".
-- Voti interi da 1 a 10 oppure null se non deducibili.
-- "descrizione_ai": due frasi sobrie sull'evoluzione dalla testa al fondo, senza aggettivi promozionali.
-- "stagione_ideale" e "occasione_ideale": al massimo tre parole ciascuno.
+- "voto_longevita", "voto_scia", "voto_proiezione", "voto_complessita": sempre null. Nessun rating IA.
+- "descrizione_ai": sempre "".
+- "stagione_ideale" e "occasione_ideale": sempre "". Nessun giudizio IA su stagione/occasione.
 - "affidabilita": "alta", "media" o "bassa".
 
 OUTPUT
@@ -289,12 +289,14 @@ function normalizeFamilyServer(raw?: string | null): string | null {
 }
 
 function pickFamily(aiValue: unknown, dbAccords?: string | null): string | null {
+  const fromDb = normalizeFamilyServer(dbAccords);
+  if (fromDb) return fromDb;
   const s = toText(aiValue, 40);
   const exact = (PURE_FAMILIES as readonly string[]).find(
     (f) => f.toLowerCase() === s.toLowerCase()
   );
   if (exact) return exact;
-  return normalizeFamilyServer(dbAccords || s);
+  return normalizeFamilyServer(s);
 }
 
 function isPrivateIPv4(ip: string): boolean {
@@ -735,11 +737,6 @@ function buildDirectDbPayload(
   const normT = cleanNotes(dbRecord.top_notes);
   const normC = cleanNotes(dbRecord.middle_notes);
   const normF = cleanNotes(dbRecord.base_notes);
-  const isFiftyMlBrand =
-    /pazzaglia|nasomatto|orto parisi|francesca bianchi|meo fusciuni|filippo sorcinelli|mendittorosa|pekji/i.test(
-      cleanB
-    );
-
   return {
     nome: cleanN,
     brand: cleanB,
@@ -1150,8 +1147,12 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
         : { text: '', formats: [] as number[] };
 
     const formatoAi = Number(parsed.formato_ml);
+    const sourceText = `${pageText} ${webSnippet}`;
+    const formatoInSource =
+      Number.isInteger(formatoAi) &&
+      new RegExp(`\\b${formatoAi}\\s*(ml|millilitri)\\b`, 'i').test(sourceText);
     const formato =
-      Number.isFinite(formatoAi) && formatoAi >= 25 && formatoAi <= 500
+      formatoInSource && formatoAi >= 25 && formatoAi <= 500
         ? formatoAi
         : prezzo.formats.length > 0
         ? prezzo.formats[0]
@@ -1172,9 +1173,15 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
         ? aiRel
         : 'media';
 
+    const parsedConc = canonicalConcentration(parsed.concentrazione);
+    const concTerm = foldPerfumeText(parsedConc).split(' ')[0];
+    const concInSource =
+      Boolean(parsedConc) &&
+      concTerm.length >= 4 &&
+      foldPerfumeText(sourceText).includes(concTerm);
     const finalConc =
       canonicalConcentration(dbRecord && dbRecord.concentration) ||
-      canonicalConcentration(parsed.concentrazione) ||
+      (concInSource ? parsedConc : '') ||
       concentrationIn ||
       '';
 

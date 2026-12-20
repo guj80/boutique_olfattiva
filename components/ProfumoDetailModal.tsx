@@ -109,7 +109,7 @@ export function ProfumoDetailModal({
       setConcentrazione(profumo.concentrazione || '');
       setAnnoLancio(profumo.anno_lancio ? String(profumo.anno_lancio) : '');
       setNaso(profumo.naso || '');
-      setFamigliaOlfattiva(profumo.famiglia_olfattiva || 'Legnosa');
+      setFamigliaOlfattiva(profumo.famiglia_olfattiva || '');
       setNoteTesta(profumo.note_testa || '');
       setNoteCuore(profumo.note_cuore || '');
       setNoteFondo(profumo.note_fondo || '');
@@ -371,7 +371,7 @@ export function ProfumoDetailModal({
         concentrazione: concentrazione.trim() || null,
         anno_lancio: annoLancio.trim() ? Number(annoLancio.trim()) || null : null,
         naso: naso.trim() || null,
-        famiglia_olfattiva: famigliaOlfattiva,
+        famiglia_olfattiva: famigliaOlfattiva || null,
         note_testa: noteTesta.trim() || null,
         note_cuore: noteCuore.trim() || null,
         note_fondo: noteFondo.trim() || null,
@@ -382,6 +382,17 @@ export function ProfumoDetailModal({
 
       const linkFields = pickStoredUrls(foundUrls);
       const hasLinks = Object.keys(linkFields).length > 0;
+      const insertPayload = {
+        ...payload,
+        valutazione_stelle: null,
+        voto_complessita: null,
+        voto_longevita: null,
+        voto_scia: null,
+        voto_proiezione: null,
+        formato_ml: null,
+        stagione_ideale: null,
+        occasione_ideale: null,
+      };
 
       if (isPreview) {
         // Controllo anti-duplicato anche quando si salva da Anteprima Radar
@@ -429,14 +440,14 @@ export function ProfumoDetailModal({
 
         let { data, error } = await supabase
           .from('profumi')
-          .insert([{ ...payload, ...linkFields }])
+          .insert([{ ...insertPayload, ...linkFields }])
           .select()
           .single();
 
         if (error && hasLinks) {
           ({ data, error } = await supabase
             .from('profumi')
-            .insert([payload])
+            .insert([insertPayload])
             .select()
             .single());
         }
@@ -987,6 +998,7 @@ export function ProfumoDetailModal({
                   style={{ borderColor: `${aura.primary}40` }}
                   className="w-full rounded-xl border bg-[#0E0A16] p-3 text-[#F6EFE4] focus:outline-none"
                 >
+                  <option value="">Non dichiarata</option>
                   {PURE_FAMILIES.map((fam) => (
                     <option key={fam} value={fam}>
                       {fam}

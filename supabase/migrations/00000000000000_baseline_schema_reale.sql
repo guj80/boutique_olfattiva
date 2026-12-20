@@ -24,16 +24,16 @@ CREATE TABLE IF NOT EXISTS public.profumi (
   voto_longevita integer,
   voto_scia integer,
   voto_proiezione integer,
-  voto_complessita integer DEFAULT 8,
-  valutazione_stelle integer DEFAULT 5,
+  voto_complessita integer,
+  valutazione_stelle integer,
   stagione_ideale text,
   occasione_ideale text,
-  concentrazione text DEFAULT 'Extrait de Parfum',
+  concentrazione text,
   note_testa text,
   note_cuore text,
   note_fondo text,
   descrizione_ai text,
-  formato_ml integer DEFAULT 50,
+  formato_ml integer,
   naso text
 );
 

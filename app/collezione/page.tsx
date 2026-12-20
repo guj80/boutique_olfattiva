@@ -318,12 +318,13 @@ export default function CollezionePage() {
         note_olfattive: unifiedNotes,
         prezzo_stimato_euro: enriched.prezzo_stimato_euro || null,
         formato_ml: enriched.formato_ml ? Number(enriched.formato_ml) || null : null,
-        stagione_ideale: enriched.stagione_ideale || null,
-        occasione_ideale: enriched.occasione_ideale || null,
-        voto_longevita: enriched.voto_longevita ? Number(enriched.voto_longevita) || null : null,
-        voto_scia: enriched.voto_scia ? Number(enriched.voto_scia) || null : null,
-        voto_proiezione: enriched.voto_proiezione ? Number(enriched.voto_proiezione) || null : null,
-        voto_complessita: enriched.voto_complessita ? Number(enriched.voto_complessita) || null : null,
+        stagione_ideale: null,
+        occasione_ideale: null,
+        voto_longevita: null,
+        voto_scia: null,
+        voto_proiezione: null,
+        voto_complessita: null,
+        valutazione_stelle: null,
         url_foto_vetrina:
           (typeof enriched.url_foto_vetrina === 'string' &&
           enriched.url_foto_vetrina.startsWith('http')

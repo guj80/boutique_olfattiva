@@ -463,12 +463,12 @@ export default function ScannerPage() {
         descrizione_ai: '',
         prezzo_stimato_euro: textOrNull(data.prezzo_stimato_euro),
         formato_ml: numOrNull(data.formato_ml),
-        stagione_ideale: textOrNull(data.stagione_ideale),
-        occasione_ideale: textOrNull(data.occasione_ideale),
-        voto_longevita: numOrNull(data.voto_longevita),
-        voto_scia: numOrNull(data.voto_scia),
-        voto_proiezione: numOrNull(data.voto_proiezione),
-        voto_complessita: numOrNull(data.voto_complessita),
+        stagione_ideale: null,
+        occasione_ideale: null,
+        voto_longevita: null,
+        voto_scia: null,
+        voto_proiezione: null,
+        voto_complessita: null,
         url_foto_vetrina: storedBottle || null,
         note_mouche: '',
         note_pelle: '',
@@ -746,10 +746,10 @@ export default function ScannerPage() {
 
       let { error } = await supabase
         .from('profumi')
-        .insert([{ ...fullPayload, ...linksPayload }]);
+        .insert([{ ...fullPayload, valutazione_stelle: null, ...linksPayload }]);
 
       if (error && Object.keys(linksPayload).length > 0) {
-        ({ error } = await supabase.from('profumi').insert([fullPayload]));
+        ({ error } = await supabase.from('profumi').insert([{ ...fullPayload, valutazione_stelle: null }]));
       }
 
       if (error) {
@@ -768,6 +768,7 @@ export default function ScannerPage() {
             voto_scia: fullPayload.voto_scia,
             voto_proiezione: fullPayload.voto_proiezione,
             voto_complessita: fullPayload.voto_complessita,
+            valutazione_stelle: null,
             url_foto_vetrina: finalBottleUrl,
             stato: destination,
           },

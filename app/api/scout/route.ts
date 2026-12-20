@@ -170,7 +170,7 @@ export async function POST(req: Request) {
             brand: r.brand,
             nome: r.nome,
             concentrazione: r.concentrazione || null,
-            famiglia_olfattiva: normalizeFamily(famRaw) || resolvedFamily,
+            famiglia_olfattiva: normalizeFamily(famRaw),
             naso: r.naso || null,
             note_testa: r.note_testa || null,
             note_cuore: r.note_cuore || null,
@@ -249,8 +249,7 @@ export async function POST(req: Request) {
       const testa = formatPerfumeNote(row.top_notes) || null;
       const cuore = formatPerfumeNote(row.middle_notes) || null;
       const fondo = formatPerfumeNote(row.base_notes) || null;
-      const fam = normalizeFamily(row.main_accords) || resolvedFamily;
-      if (!resolvedFamily && fam) resolvedFamily = fam;
+      const fam = normalizeFamily(row.main_accords);
       return {
         brand: row.brand,
         nome: row.name,

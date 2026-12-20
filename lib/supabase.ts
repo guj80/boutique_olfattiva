@@ -92,9 +92,9 @@ export interface Indosso {
   profumi?: Profumo | null;
 }
 
-export function normalizeFamily(raw?: string | null): PureFamily {
+export function normalizeFamily(raw?: string | null): PureFamily | null {
   const s = (raw || '').toLowerCase().trim();
-  if (!s) return 'Legnosa';
+  if (!s) return null;
   if (s.includes('marin') || s.includes('acquat') || s.includes('ozon') || s.includes('aquat')) return 'Marina';
   if (s.includes('gourmand') || s.includes('vanigl') || s.includes('dolce') || s.includes('sweet')) return 'Gourmand';
   if (s.includes('cuoi') || s.includes('leather') || s.includes('tabacc')) return 'Cuoiata';
@@ -107,7 +107,7 @@ export function normalizeFamily(raw?: string | null): PureFamily {
   if (s.includes('floreal') || s.includes('fiorit') || s.includes('floral')) return 'Floreale';
   if (s.includes('aromatic') || s.includes('fouger') || s.includes('fougèr')) return 'Aromatica';
   if (s.includes('legnos') || s.includes('bois') || s.includes('chypre') || s.includes('oud') || s.includes('woody')) return 'Legnosa';
-  return 'Legnosa';
+  return null;
 }
 
 export function isCollezioneProfumo(p?: Profumo | null): boolean {
