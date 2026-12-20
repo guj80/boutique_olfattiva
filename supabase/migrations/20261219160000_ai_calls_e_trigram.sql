@@ -21,7 +21,7 @@ create table if not exists public.ai_calls (
 alter table public.ai_calls enable row level security;
 drop policy if exists "ai_calls_solo_autenticati" on public.ai_calls;
 create policy "ai_calls_solo_autenticati" on public.ai_calls
-  for all to authenticated using (true) with check (true);
+  for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create index if not exists ai_calls_created_at_idx on public.ai_calls (created_at desc);
 create index if not exists ai_calls_kind_idx on public.ai_calls (kind, created_at desc);

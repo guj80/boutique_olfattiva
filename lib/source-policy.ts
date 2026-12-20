@@ -1,0 +1,48 @@
+// Link ammessi per la prova d'identita: casa nota o rivenditore noto.
+// Nessuno scraping: si usa solo lo slug dell'URL, mai testi o immagini altrui.
+const OFFICIAL: Record<string,string> = {
+  'lorenzopazzaglia.com':'Lorenzo Pazzaglia','borntostandout.com':'BORNTOSTANDOUT',
+  'nasomatto.com':'Nasomatto','ortoparisi.com':'Orto Parisi','xerjoff.com':'Xerjoff',
+  'ex-nihilo-paris.com':'Ex Nihilo','stephanehumbertlucas.com':'Stephane Humbert Lucas',
+  'pekji.com':'Pekji','francescabianchiperfumes.com':'Francesca Bianchi',
+  'meofusciuni.com':'Meo Fusciuni','filipposorcinelli.com':'Filippo Sorcinelli',
+  'nishane.com':'Nishane','amouage.com':'Amouage','diptyqueparis.com':'Diptyque',
+  'sergelutens.com':'Serge Lutens','byredo.com':'Byredo','lelabofragrances.com':'Le Labo',
+  'franciskurkdjian.com':'Maison Francis Kurkdjian','parfums-de-marly.com':'Parfums de Marly',
+  'initioparfums.com':'Initio Parfums Prives','creedfragrance.com':'Creed',
+  'fredericmalle.com':'Frederic Malle','profumum.com':'Profumum Roma',
+  'mendittorosa.com':'Mendittorosa','masquemilano.com':'Masque Milano',
+  'zoologistperfumes.com':'Zoologist Perfumes','artisanparfumeur.com':"L'Artisan Parfumeur",
+  'penhaligons.com':"Penhaligon's",'acquadiparma.com':'Acqua di Parma',
+  'tomfordbeauty.com':'Tom Ford','guerlain.com':'Guerlain','dior.com':'Dior',
+  'chanel.com':'Chanel','hermes.com':'Hermes','maisoncrivelli.com':'Maison Crivelli',
+  'marcoccia.com':'Marcoccia','streetorigins.com':'Street Origins',
+};
+const RETAILERS = ['sephora.','douglas.','pinalli.','luckyscent.com','jovoyparis.com','noseparis.com','bloomperfume.co.uk','mazzolari.com','olfattorio.com','profumix.com','50-ml.com','ausliebezumduft.de','essenza-nobile.de','firstinfragrance.com'];
+const BLOCKED = ['fragrantica.','parfumo.','basenotes.','wikipedia.','youtube.','instagram.','facebook.','tiktok.','reddit.','amazon.','ebay.','notino.','massoedition.','ginembassy.'];
+const NOISE = new Set(['it','en','fr','de','es','shop','store','product','products','prodotto','prodotti','fragrance','fragrances','perfume','perfumes','parfum','profumo','profumi','collection','collezione','eau','de','parfum','toilette','extrait','edp','edt','ml','html']);
+export interface LinkIdentity { ok:boolean; sourceType:'casa'|'rivenditore'|null; brand:string|null; nome:string|null; concentrazione:string|null; host:string; reason:string; }
+function title(s:string){return s.split(' ').filter(Boolean).map(w=>w.length<=3?w.toUpperCase():w[0].toUpperCase()+w.slice(1)).join(' ');}
+export function parseAllowedLink(raw:string):LinkIdentity{
+  let u:URL; try{u=new URL(raw.trim());}catch{return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host:'',reason:'Link non valido.'};}
+  const host=u.hostname.toLowerCase().replace(/^www\./,'');
+  if(u.protocol!=='https:'&&u.protocol!=='http:') return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non valido.'};
+  if(BLOCKED.some(x=>host.includes(x))) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Fonte non ammessa: usa casa, rivenditore autorizzato o ricerca a mano.'};
+  const official=Object.entries(OFFICIAL).find(([d])=>host===d||host.endsWith('.'+d));
+  const retailer=RETAILERS.some(x=>host.includes(x));
+  if(!official&&!retailer) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Dominio non riconosciuto come casa o rivenditore ammesso: usa ricerca a mano.'};
+  const segments=u.pathname.split('/').filter(Boolean).map(seg=>{try{return decodeURIComponent(seg)}catch{return seg}})
+    .map(seg=>seg.replace(/\.html?$/i,'').replace(/[-_+]/g,' ').replace(/\b\d{2,4}\s*ml\b/gi,' ').replace(/\s+/g,' ').trim())
+    .filter(seg=>seg.length>=2&&!NOISE.has(seg.toLowerCase()));
+  const last=segments[segments.length-1]||'';
+  const words=last.split(' ').filter(w=>!NOISE.has(w.toLowerCase())&&!/^\d+$/.test(w));
+  const conc=/extrait/i.test(u.pathname)?'Extrait de Parfum':/eau-de-parfum|edp/i.test(u.pathname)?'Eau de Parfum':/eau-de-toilette|edt/i.test(u.pathname)?'Eau de Toilette':null;
+  if(official){
+    const brand=official[1];
+    const brandWords=new Set(brand.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' '));
+    const nameWords=words.filter(w=>!brandWords.has(w.toLowerCase()));
+    return{ok:nameWords.length>0,sourceType:'casa',brand,nome:nameWords.length?title(nameWords.join(' ')):null,concentrazione:conc,host,reason:nameWords.length?'Identita dallo slug della casa; nessun testo o immagine copiati.':'Link casa senza nome prodotto leggibile nello slug.'};
+  }
+  // Rivenditore: slug intero come query, maison dal catalogo se univoca.
+  return{ok:words.length>=2,sourceType:'rivenditore',brand:null,nome:words.length?title(words.join(' ')):null,concentrazione:conc,host,reason:words.length>=2?'Identita dallo slug del rivenditore; nessun testo o immagine copiati.':'Link rivenditore senza nome prodotto leggibile nello slug.'};
+}

@@ -45,5 +45,5 @@ export async function requireUser(req: Request) {
     };
   }
 
-  return { user };
+  return { user, token };
 }

@@ -54,6 +54,9 @@ type PhotoCandidate = {
   anno: number | null;
   score: number;
   motivo: string;
+  differenze?: string[];
+  brandDalCatalogo?: boolean;
+  conflittoConcentrazione?: boolean;
 };
 
 type PhotoIdentity = {
@@ -132,16 +135,6 @@ async function lookupExistingBottleUrl(brand: string, nome: string): Promise<str
       }
     }
 
-    const { data: ultraMatch } = await supabase
-      .from('ultranicchia_import')
-      .select('immagine_url')
-      .ilike('brand', brand.trim())
-      .ilike('nome', nome.trim())
-      .not('immagine_url', 'is', null)
-      .limit(1)
-      .maybeSingle();
-
-    if (ultraMatch?.immagine_url) return String(ultraMatch.immagine_url);
   } catch {
     // fallback silenzioso
   }
@@ -168,6 +161,10 @@ export default function ScannerPage() {
   const [draft, setDraft] = useState<Partial<Profumo> | null>(null);
   const [photoIdentity, setPhotoIdentity] = useState<PhotoIdentity>(null);
   const [photoCandidates, setPhotoCandidates] = useState<PhotoCandidate[] | null>(null);
+  const [identityState, setIdentityState] = useState<'forte'|'plausibile'|'nessuno'|null>(null);
+  const [identityReason, setIdentityReason] = useState('');
+  const [identitySource, setIdentitySource] = useState('');
+  const [identityMode, setIdentityMode] = useState<'name'|'photo'|'url'>('name');
   const [confirmingCandidateId, setConfirmingCandidateId] = useState<string | null>(null);
   const [detectedVariants, setDetectedVariants] = useState<string[]>([]);
   const [modelSource, setModelSource] = useState<string>('');
@@ -375,6 +372,7 @@ export default function ScannerPage() {
     if (!opts?.keepPhotoCandidates) {
       setPhotoIdentity(null);
       setPhotoCandidates(null);
+      setIdentityState(null);
     }
     setDetectedVariants([]);
     setSourceLinks({ official: null, parfumo: null, fragrantica: null });
@@ -438,16 +436,7 @@ export default function ScannerPage() {
 
       const storedBottle = await lookupExistingBottleUrl(extractedBrand, extractedName);
 
-      const officialPhoto =
-        mode !== 'photo' &&
-        typeof data.url_foto_vetrina === 'string' &&
-        data.url_foto_vetrina.startsWith('http')
-          ? data.url_foto_vetrina
-          : null;
-
-      if (!storedBottle && officialPhoto) {
-        setRawBottleSource(officialPhoto);
-      }
+      // Mai immagini altrui da link o catalogo: solo flacone proprio gia in archivio.
 
       const extractedConc = textOrNull(data.concentrazione);
       const extractedDraft: Partial<Profumo> = {
@@ -486,6 +475,7 @@ export default function ScannerPage() {
       });
       setPhotoIdentity(null);
       setPhotoCandidates(null);
+      setIdentityState(null);
       setDraft(extractedDraft);
       setCustomAura(resolveAura(extractedDraft.famiglia_olfattiva, extractedDraft.nome));
       showToast(
@@ -500,99 +490,56 @@ export default function ScannerPage() {
     }
   }
 
-  // Foto: identita' prima. /api/photo-identity restituisce solo lettura
-  // etichetta + max 3 candidati motivati. Nessuna scheda, nessun salvataggio.
-  async function runPhotoIdentity() {
-    if (!imagePreview) {
-      showToast("Scatta una foto o seleziona un'immagine.", 'error');
-      return;
-    }
-    setExtracting(true);
-    setDraft(null);
-    setPhotoIdentity(null);
-    setPhotoCandidates(null);
+  // Una sola prova d'identita, discreta: foto, link e ricerca a mano.
+  // Ricerca e link zero IA; foto una chiamata, arbitro solo se serve.
+  async function runIdentity(payload: Record<string, any>, sourceMode: 'name'|'photo'|'url') {
+    setExtracting(true); setDraft(null); setPhotoIdentity(null); setPhotoCandidates(null); setIdentityState(null);
+    setIdentityMode(sourceMode);
     try {
-      const res = await apiFetch('/api/photo-identity', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: imagePreview, mimeType: imageMime }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Lettura foto non riuscita.');
-      }
+      const res = await apiFetch('/api/identity', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+      const data = await res.json().catch(()=>null);
+      if (!res.ok) throw new Error(data?.error || 'Prova non riuscita.');
       setPhotoIdentity(data.identita || null);
-      setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0, 3) : []);
-      if (!data.identita?.brand_leggibile || !data.identita?.nome_leggibile) {
-        showToast(
-          "Non riesco a leggere Maison e nome dalla foto. Riprova con un'immagine piu nitida o cerca per nome.",
-          'error'
-        );
-      } else if (!Array.isArray(data.candidati) || data.candidati.length === 0) {
-        showToast('Letto dalla foto, ma nessun candidato in catalogo: nessuna scheda inventata.', 'error');
-      } else {
-        showToast('Scegli il candidato corretto: nessuna scheda creata finora.');
-      }
-    } catch (err: any) {
-      showToast(err?.message || 'Impossibile leggere la foto.', 'error');
-    } finally {
-      setExtracting(false);
-    }
+      setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0,3) : []);
+      setIdentityState(data.stato || 'nessuno');
+      setIdentityReason(data.motivoStato || '');
+      setIdentitySource(data.source?.label || '');
+    } catch(err:any){ showToast(err?.message || 'Prova non riuscita.','error'); }
+    finally{ setExtracting(false); }
   }
-
-  // Scelta umana esplicita: solo ora si chiede la scheda da catalogo.
   async function confirmCandidate(candidate: PhotoCandidate) {
     setConfirmingCandidateId(candidate.id);
     try {
-      await runExtraction(
-        {
-          brand: candidate.brand,
-          nome: candidate.nome,
-          concentration: candidate.concentrazione || '',
-          fromCatalogPick: true,
-          confermaCandidatoFoto: true,
-        },
-        { keepPhotoCandidates: true }
-      );
-    } finally {
-      setConfirmingCandidateId(null);
-    }
+      await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true});
+    } finally { setConfirmingCandidateId(null); }
   }
-
+  function createManualDraft() {
+    const brand=photoIdentity?.brand_leggibile||'';
+    const nome=photoIdentity?.nome_leggibile||'';
+    setDraft({brand,nome,concentrazione:photoIdentity?.concentrazione_leggibile||null,formato_ml:photoIdentity?.formato_ml_leggibile||null,famiglia_olfattiva:null,naso:null,note_testa:null,note_cuore:null,note_fondo:null,note_olfattive:null,descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:null,note_mouche:'',note_pelle:''});
+    setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null); setModelSource('scheda manuale');
+    showToast('Scheda manuale: solo dati letti o scritti da te.');
+  }
   function handleExtract(e?: React.FormEvent) {
-    if (e) e.preventDefault();
-    if (mode === 'photo') {
-      void runPhotoIdentity();
-      return;
+    if(e) e.preventDefault();
+    if(mode==='photo'){
+      if(!imagePreview){showToast("Scatta una foto o seleziona un'immagine.",'error');return;}
+      void runIdentity({mode:'photo',imageBase64:imagePreview,mimeType:imageMime},'photo'); return;
     }
-    void runExtraction();
+    if(mode==='url'){
+      if(!inputUrl.trim()){showToast('Incolla link casa o rivenditore autorizzato.','error');return;}
+      void runIdentity({mode:'url',url:inputUrl.trim()},'url'); return;
+    }
+    if(!inputName.trim()){showToast('Scrivi maison e nome, o almeno il nome.','error');return;}
+    void runIdentity({mode:'manual',queryName:inputName.trim()},'name');
   }
-
   function handleSelectCatalogHit(hit: CatalogHit) {
-    const label = hit.concentration
-      ? `${hit.brand} ${hit.name} (${hit.concentration})`
-      : `${hit.brand} ${hit.name}`;
-    setInputName(label);
-    setSuggestions([]);
-    setShowSuggest(false);
-    void runExtraction({
-      brand: hit.brand,
-      nome: hit.name,
-      concentration: hit.concentration || '',
-      fromCatalogPick: true,
-    });
+    setInputName(`${hit.brand} ${hit.name}`); setSuggestions([]); setShowSuggest(false);
+    void runIdentity({mode:'manual',brand:hit.brand,nome:hit.name,concentration:hit.concentration||''},'name');
   }
-
   function handleSelectRecent(item: RecentScannerItem) {
-    setMode('name');
-    setInputName(`${item.brand} ${item.nome}`);
-    setShowSuggest(false);
-    void runExtraction({
-      brand: item.brand,
-      nome: item.nome,
-      concentration: item.concentration || '',
-      fromCatalogPick: true,
-    });
+    setMode('name'); setInputName(`${item.brand} ${item.nome}`); setShowSuggest(false);
+    void runIdentity({mode:'manual',brand:item.brand,nome:item.nome,concentration:item.concentration||''},'name');
   }
 
   function handleSwitchVariant(variantLabel: string) {
@@ -704,22 +651,27 @@ export default function ScannerPage() {
       // BLOCCO ANTI-DUPLICATO: verifica se brand + nome esiste già in public.profumi
       const { data: existingRows } = await supabase
         .from('profumi')
-        .select('id, brand, nome, url_foto_vetrina')
+        .select('id, brand, nome, concentrazione, url_foto_vetrina')
         .ilike('brand', cleanBrand)
         .ilike('nome', cleanNome)
         .limit(10);
 
-      const existingMatch = (existingRows || []).find(
-        (r: any) =>
-          normPair(r.brand) === normPair(cleanBrand) &&
-          normPair(r.nome) === normPair(cleanNome)
-      );
+      const concKey=(v:any)=>normPair(String(v||'')).replace(/eau de /g,'').replace(/extrait de /g,'extrait ');
+      const samePair=(existingRows||[]).filter((r:any)=>normPair(r.brand)===normPair(cleanBrand)&&normPair(r.nome)===normPair(cleanNome));
+      let existingMatch=samePair.find((r:any)=>concKey(r.concentrazione)===concKey(draft.concentrazione))||null;
+      if(!existingMatch&&samePair.length>0){
+        const merge=window.confirm('Esiste gia una scheda con concentrazione diversa. OK: aggiorna quella. Annulla: crea voce distinta.');
+        if(merge) existingMatch=samePair[0];
+      }
 
       if (existingMatch) {
-        const updateData: Record<string, any> = {
-          ...fullPayload,
-          url_foto_vetrina: finalBottleUrl || existingMatch.url_foto_vetrina || null,
-        };
+        // Update parziale: vuoto non cancella pieno; note personali e voti intatti.
+        const updateData: Record<string, any> = { stato: destination };
+        for(const [k,v] of Object.entries(fullPayload)){
+          if(['stato','note_mouche','note_pelle','voto_longevita','voto_scia','voto_proiezione','voto_complessita','descrizione_ai'].includes(k)) continue;
+          if(v!==null&&v!==undefined&&v!=='') updateData[k]=v;
+        }
+        if(finalBottleUrl) updateData.url_foto_vetrina=finalBottleUrl;
 
         let { error: updateErr } = await supabase
           .from('profumi')
@@ -834,7 +786,7 @@ export default function ScannerPage() {
             }`}
           >
             <Camera className="h-3.5 w-3.5" />
-            <span>Etichetta</span>
+            <span>Foto</span>
           </button>
           <button
             type="button"
@@ -852,7 +804,7 @@ export default function ScannerPage() {
         {mode === 'name' && (
           <form onSubmit={handleExtract} className="space-y-3">
             <label className="block font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
-              Maison e Nome della Creazione
+              Maison e nome · ricerca a mano, zero IA
             </label>
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
@@ -918,7 +870,7 @@ export default function ScannerPage() {
                 ) : (
                   <Sparkles className="h-4 w-4" />
                 )}
-                <span>Cataloga</span>
+                <span>Verifica</span>
               </button>
             </div>
 
@@ -1024,7 +976,7 @@ export default function ScannerPage() {
         {mode === 'url' && (
           <form onSubmit={handleExtract} className="space-y-3">
             <label className="block font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
-              URL Pagina Ufficiale o Scheda Tecnica
+              Link casa o rivenditore autorizzato · zero IA
             </label>
             <div className="flex flex-col sm:flex-row gap-3">
               <input
@@ -1040,7 +992,7 @@ export default function ScannerPage() {
                 style={{ backgroundColor: aura.primary }}
                 className="rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C]"
               >
-                {extracting ? 'Lettura...' : 'Estrai'}
+                {extracting ? 'Verifica...' : 'Verifica'}
               </button>
             </div>
           </form>
@@ -1048,87 +1000,39 @@ export default function ScannerPage() {
       </section>
 
       {photoCandidates !== null && !draft && (
-        <section
-          style={{ borderColor: `${aura.primary}45` }}
-          className="mt-6 rounded-[28px] border bg-[#1E1428]/95 p-5 sm:p-6 space-y-4 shadow-2xl"
-          aria-label="Candidati dal catalogo, conferma richiesta"
-        >
-          <div className="space-y-1">
-            <span
-              style={{ color: aura.primary }}
-              className="font-mono text-[10px] uppercase tracking-wider"
-            >
-              Lettura foto — conferma richiesta
-            </span>
-            <h2 className="font-serif text-xl text-[#F6EFE4] break-words">
-              {photoIdentity?.brand_leggibile || 'Maison non dichiarata'} —{' '}
-              {photoIdentity?.nome_leggibile || 'nome non dichiarato'}
-            </h2>
-            <p className="text-xs text-[#B8A9C9]">
-              Concentrazione letta: {photoIdentity?.concentrazione_leggibile || 'non dichiarato'}
-              {' · '}Formato letto:{' '}
-              {photoIdentity?.formato_ml_leggibile
-                ? `${photoIdentity.formato_ml_leggibile} ml`
-                : 'non dichiarato'}
-            </p>
-            <p className="text-xs text-[#B8A9C9]">
-              Nessuna scheda creata e niente salvato. La scheda si compila solo dopo la tua
-              conferma di un candidato.
-            </p>
+        <section style={{borderColor:`${aura.primary}35`}} className="mt-4 rounded-2xl border bg-[#1E1428]/95 p-4 space-y-3" aria-label="Prova di identita, conferma richiesta">
+          <div className="flex items-start gap-3">
+            {identityMode==='photo'&&imagePreview&&<img src={imagePreview} alt="Etichetta" className="h-14 w-11 shrink-0 rounded-lg object-cover border border-white/10" />}
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-[10px] uppercase tracking-wider" style={{color:aura.primary}}>
+                {identityState==='forte'?'Corrispondenza forte':identityState==='plausibile'?'Da verificare':'Nessun candidato'} · conferma tua
+              </p>
+              <h2 className="truncate text-base font-semibold text-[#F6EFE4]">{photoIdentity?.brand_leggibile||'Maison non letta'} — {photoIdentity?.nome_leggibile||'nome non letto'}</h2>
+              <p className="text-xs text-[#B8A9C9]">{photoIdentity?.concentrazione_leggibile||'concentrazione non dichiarata'}{photoIdentity?.formato_ml_leggibile?` · ${photoIdentity.formato_ml_leggibile} ml`:''} · {identityReason}</p>
+              {identitySource&&<p className="text-[11px] text-[#B8A9C9]/80">{identitySource}. Niente salvato.</p>}
+            </div>
           </div>
-
-          {photoCandidates.length === 0 ? (
-            <p className="rounded-2xl border border-white/10 bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4]">
-              Nessun candidato in catalogo per questa lettura. Nessuna scheda inventata: cerca
-              per nome o incolla il link ufficiale.
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {photoCandidates.slice(0, 3).map((candidate) => (
-                <li
-                  key={candidate.id}
-                  className="rounded-2xl border border-white/10 bg-[#140D1C] p-4 space-y-2"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#F6EFE4] break-words">
-                        {candidate.brand} — {candidate.nome}
-                      </p>
-                      <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
-                        {candidate.source} · score {candidate.score} · concentrazione{' '}
-                        {candidate.concentrazione || 'non dichiarato'} · anno{' '}
-                        {candidate.anno || 'non dichiarato'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={extracting || confirmingCandidateId !== null}
-                      onClick={() => void confirmCandidate(candidate)}
-                      style={{ backgroundColor: aura.primary }}
-                      className="shrink-0 rounded-full px-4 py-2 text-xs font-bold text-[#140D1C] transition hover:opacity-90 disabled:opacity-50"
-                    >
-                      {confirmingCandidateId === candidate.id
-                        ? 'Compilo la scheda...'
-                        : 'Conferma questo'}
-                    </button>
+          {photoCandidates.length===0?(
+            <p className="rounded-xl border border-white/10 bg-[#140D1C] px-3 py-2.5 text-sm text-[#F6EFE4]">Nessuna scheda inventata. Crea a mano dai soli dati letti, cerca a mano o riprova.</p>
+          ):(
+            <ul className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#140D1C]">
+              {photoCandidates.slice(0,3).map(c=>(
+                <li key={c.id} className="flex items-center gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#F6EFE4]">{c.brand} — {c.nome}</p>
+                    <p className="truncate text-[11px] text-[#B8A9C9]">{c.concentrazione||'concentrazione non dichiarata'}{c.anno?` · ${c.anno}`:''} · {c.motivo}</p>
+                    {(c.differenze||[]).map(d=><p key={d} className="text-[11px] text-amber-200/90">{d}</p>)}
                   </div>
-                  <p className="text-xs text-[#B8A9C9] break-words">Motivo: {candidate.motivo}</p>
-                </li>
-              ))}
+                  <button type="button" disabled={extracting||confirmingCandidateId!==null} onClick={()=>void confirmCandidate(c)} style={{backgroundColor:aura.primary}} className="min-h-11 shrink-0 rounded-full px-4 text-xs font-bold text-[#140D1C] disabled:opacity-50">{confirmingCandidateId===c.id?'Attendi':'Conferma'}</button>
+                </li>))}
             </ul>
           )}
-
-          <button
-            type="button"
-            disabled={extracting}
-            onClick={() => {
-              setPhotoCandidates(null);
-              setPhotoIdentity(null);
-            }}
-            className="rounded-full px-4 py-2 text-xs font-semibold text-[#B8A9C9] hover:text-[#F6EFE4] disabled:opacity-50"
-          >
-            Nessuno di questi — annulla
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={createManualDraft} className="min-h-11 rounded-full border border-white/15 px-4 text-xs font-semibold text-[#F6EFE4]">Nessuno · crea a mano</button>
+            <button type="button" onClick={()=>{setMode('name');setInputName([photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' '));setPhotoCandidates(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Cerca a mano</button>
+            {identityMode==='photo'&&<button type="button" onClick={()=>{setMode('photo');setPhotoCandidates(null);setImagePreview(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Riprova foto</button>}
+            {identityMode==='url'&&<button type="button" onClick={()=>{setMode('url');setPhotoCandidates(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Altro link</button>}
+          </div>
         </section>
       )}
 
@@ -1190,34 +1094,6 @@ export default function ScannerPage() {
                 className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#1E1428] px-3 py-1 font-mono text-[10px] font-semibold text-[#F6EFE4] transition hover:border-white/40"
               >
                 <span>Ricerca web</span>
-                <ExternalLink className="h-2.5 w-2.5 opacity-75" />
-              </a>
-              <a
-                href={
-                  sourceLinks.parfumo ||
-                  `https://www.parfumo.com/s_perfumes_x.php?in=1&filter=${encodeURIComponent(
-                    `${draft.brand || ''} ${draft.nome || ''}`
-                  )}`
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#1E1428] px-3 py-1 font-mono text-[10px] font-semibold text-[#F6EFE4] transition hover:border-white/40"
-              >
-                <span>Parfumo</span>
-                <ExternalLink className="h-2.5 w-2.5 opacity-75" />
-              </a>
-              <a
-                href={
-                  sourceLinks.fragrantica ||
-                  `https://www.fragrantica.com/search/?query=${encodeURIComponent(
-                    `${draft.brand || ''} ${draft.nome || ''}`
-                  )}`
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#1E1428] px-3 py-1 font-mono text-[10px] font-semibold text-[#F6EFE4] transition hover:border-white/40"
-              >
-                <span>Fragrantica</span>
                 <ExternalLink className="h-2.5 w-2.5 opacity-75" />
               </a>
               <button

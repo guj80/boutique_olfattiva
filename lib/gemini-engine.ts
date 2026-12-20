@@ -35,6 +35,7 @@ export interface AIResult<T = unknown> {
   providerUsed: ProviderName;
   modelUsed: string;
   latencyMs: number;
+  attempts: Array<{provider:ProviderName;model:string;latencyMs:number;ok:boolean;error?:string}>;
 }
 
 // ==========================================
@@ -403,6 +404,7 @@ export async function callAIWithFallback<T = unknown>(
   const maxRetries = options.maxRetries ?? 1;
   const globalDeadline = options.deadline ?? Date.now() + 25000;
   const errors: string[] = [];
+  const attempts: AIResult['attempts'] = [];
 
   // Una parte immagine puo' essere letta solo dai modelli Gemini di questa catena:
   // il percorso Groq/OpenRouter estrae solo il testo e scarterebbe la foto in silenzio,
@@ -478,7 +480,9 @@ export async function callAIWithFallback<T = unknown>(
           attempt,
         });
 
+        attempts.push({provider:target.provider,model:target.model,latencyMs,ok:true});
         return {
+          attempts,
           text: finalText,
           data: validatedData,
           providerUsed: target.provider,
@@ -500,6 +504,7 @@ export async function callAIWithFallback<T = unknown>(
           error: message,
         });
 
+        attempts.push({provider:target.provider,model:target.model,latencyMs,ok:false,error:message.slice(0,200)});
         errors.push(`${target.provider}/${target.model}: ${message}`);
 
         if (!retryable || attempt === maxRetries) {
@@ -511,9 +516,9 @@ export async function callAIWithFallback<T = unknown>(
     }
   }
 
-  throw new Error(
-    `Tutti i provider AI hanno fallito. Dettagli: ${errors.slice(-4).join(' | ')}`
-  );
+  const err = new Error(`Tutti i provider AI hanno fallito. Dettagli: ${errors.slice(-4).join(' | ')}`) as Error & { attempts?: AIResult['attempts'] };
+  err.attempts = attempts;
+  throw err;
 }
 
 // ==========================================

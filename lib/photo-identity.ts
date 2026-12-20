@@ -3,9 +3,8 @@
 // legge SOLO il testo sull'etichetta, non genera mai note olfattive.
 // Primario gemini-3.5-flash-lite (thinking MINIMAL; temperature/top_p/top_k
 // sono ignorati dall'API su quel modello e non vengono inviati).
-// Hedge Groq qwen/qwen3.8-27b con immagine allegata davvero come image_url,
-// avviato solo se il primario non ha risposto entro hedgeMs o e' incerto.
-// Arbitro raro gemini-3.8-flash: solo bassa confidenza o disaccordo.
+// Groq solo ripiego tecnico se Gemini fallisce. Arbitro raro e mirato:
+// distingue grafie candidate precise, mai decide per confidenza.
 
 export interface PhotoIdentity {
   brand_leggibile: string | null;
@@ -17,11 +16,9 @@ export interface PhotoIdentity {
 }
 
 export interface PhotoAttempt {
-  provider: 'gemini' | 'groq';
-  model: string;
-  ms: number;
-  ok: boolean;
-  error?: string;
+  provider: 'gemini' | 'groq'; model: string; ms: number; ok: boolean; error?: string;
+  role: 'primario' | 'arbitro' | 'groq_ripiego'; reason: string;
+  inputTokens: number | null; outputTokens: number | null;
 }
 
 export interface PhotoIdentityResult {
@@ -29,7 +26,7 @@ export interface PhotoIdentityResult {
   attempts: PhotoAttempt[];
   latencyMs: number;
   arbiterUsed: boolean;
-  hedgeUsed: boolean;
+  hedgeUsed: boolean; // compatibilita: ora significa ripiego Groq
 }
 
 export const PHOTO_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
@@ -138,7 +135,7 @@ export async function callPhotoGemini(
   model: string,
   image: { mime: string; data: string },
   timeoutMs: number
-): Promise<PhotoIdentity> {
+): Promise<{identity:PhotoIdentity;inputTokens:number|null;outputTokens:number|null}> {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) throw new Error('GEMINI_API_KEY mancante');
   const json = await fetchJson(
@@ -171,13 +168,13 @@ export async function callPhotoGemini(
     .join('');
   const parsed = validatePhotoIdentity(JSON.parse(text));
   if (!parsed) throw new Error('Schema identita non valido');
-  return parsed;
+  return {identity:parsed,inputTokens:Number.isFinite(json?.usageMetadata?.promptTokenCount)?json.usageMetadata.promptTokenCount:null,outputTokens:Number.isFinite(json?.usageMetadata?.candidatesTokenCount)?json.usageMetadata.candidatesTokenCount:null};
 }
 
 export async function callPhotoGroq(
   image: { mime: string; data: string },
   timeoutMs: number
-): Promise<PhotoIdentity> {
+): Promise<{identity:PhotoIdentity;inputTokens:number|null;outputTokens:number|null}> {
   const apiKey = (process.env.GROQ_API_KEY || '').trim();
   if (!apiKey) throw new Error('GROQ_API_KEY mancante');
   const json = await fetchJson(
@@ -212,116 +209,36 @@ export async function callPhotoGroq(
   const content = json?.choices?.[0]?.message?.content;
   const parsed = validatePhotoIdentity(JSON.parse(String(content || '')));
   if (!parsed) throw new Error('Schema identita non valido');
-  return parsed;
+  return {identity:parsed,inputTokens:Number.isFinite(json?.usage?.prompt_tokens)?json.usage.prompt_tokens:null,outputTokens:Number.isFinite(json?.usage?.completion_tokens)?json.usage.completion_tokens:null};
 }
 
-interface Settled {
-  identity: PhotoIdentity | null;
-  attempt: PhotoAttempt;
+interface Settled { identity: PhotoIdentity | null; attempt: PhotoAttempt; }
+async function settle(provider:'gemini'|'groq',model:string,role:PhotoAttempt['role'],reason:string,fn:()=>Promise<{identity:PhotoIdentity;inputTokens:number|null;outputTokens:number|null}>):Promise<Settled>{
+  const t0=Date.now();
+  try{const r=await fn();return{identity:r.identity,attempt:{provider,model,ms:Date.now()-t0,ok:true,role,reason,inputTokens:r.inputTokens,outputTokens:r.outputTokens}};}
+  catch(e:any){return{identity:null,attempt:{provider,model,ms:Date.now()-t0,ok:false,error:String(e?.message||e).slice(0,200),role,reason,inputTokens:null,outputTokens:null}};}
 }
-
-async function settle(
-  provider: 'gemini' | 'groq',
-  model: string,
-  fn: () => Promise<PhotoIdentity>
-): Promise<Settled> {
-  const t0 = Date.now();
-  try {
-    const identity = await fn();
-    return { identity, attempt: { provider, model, ms: Date.now() - t0, ok: true } };
-  } catch (e: any) {
-    return {
-      identity: null,
-      attempt: {
-        provider,
-        model,
-        ms: Date.now() - t0,
-        ok: false,
-        error: String(e?.message || e).slice(0, 200),
-      },
-    };
-  }
+export async function identifyPhoto(image:{mime:string;data:string},opts?:{deadlineMs?:number;perCallMs?:number;beforeCall?:(role:PhotoAttempt['role'])=>Promise<boolean>}):Promise<PhotoIdentityResult>{
+  const t0=Date.now(), deadlineMs=opts?.deadlineMs??14000, perCallMs=opts?.perCallMs??7000;
+  const remaining=()=>Math.max(500,deadlineMs-(Date.now()-t0)); const attempts:PhotoAttempt[]=[];
+  if(opts?.beforeCall&&!(await opts.beforeCall('primario'))) return{identity:null,attempts,latencyMs:Date.now()-t0,arbiterUsed:false,hedgeUsed:false};
+  const primary=await settle('gemini',PHOTO_PRIMARY_MODEL,'primario','lettura etichetta',()=>callPhotoGemini(PHOTO_PRIMARY_MODEL,image,Math.min(perCallMs,remaining())));
+  attempts.push(primary.attempt);
+  if(primary.identity) return{identity:primary.identity,attempts,latencyMs:Date.now()-t0,arbiterUsed:false,hedgeUsed:false};
+  if(opts?.beforeCall&&!(await opts.beforeCall('groq_ripiego'))) return{identity:null,attempts,latencyMs:Date.now()-t0,arbiterUsed:false,hedgeUsed:false};
+  const fallback=await settle('groq',PHOTO_HEDGE_MODEL,'groq_ripiego','primario fallito',()=>callPhotoGroq(image,Math.min(perCallMs,remaining())));
+  attempts.push(fallback.attempt);
+  return{identity:fallback.identity,attempts,latencyMs:Date.now()-t0,arbiterUsed:false,hedgeUsed:true};
 }
-
-function completeness(id: PhotoIdentity | null): number {
-  if (!id) return -1;
-  let score = id.confidenza * 100;
-  if (id.brand_leggibile) score += 10;
-  if (id.nome_leggibile) score += 10;
-  if (id.concentrazione_leggibile) score += 3;
-  if (id.formato_ml_leggibile !== null) score += 2;
-  return score;
-}
-
-export async function identifyPhoto(
-  image: { mime: string; data: string },
-  opts?: { deadlineMs?: number; hedgeMs?: number; perCallMs?: number }
-): Promise<PhotoIdentityResult> {
-  const t0 = Date.now();
-  const deadlineMs = opts?.deadlineMs ?? 14000;
-  const hedgeMs = opts?.hedgeMs ?? 1200;
-  const perCallMs = opts?.perCallMs ?? 7000;
-  const remaining = () => Math.max(500, deadlineMs - (Date.now() - t0));
-  const attempts: PhotoAttempt[] = [];
-
-  const primaryPromise = settle('gemini', PHOTO_PRIMARY_MODEL, () =>
-    callPhotoGemini(PHOTO_PRIMARY_MODEL, image, Math.min(perCallMs, remaining()))
-  );
-
-  // Hedge: parte solo se il primario non ha finito entro hedgeMs.
-  const early = await Promise.race([
-    primaryPromise,
-    new Promise<null>((r) => setTimeout(() => r(null), hedgeMs)),
-  ]);
-
-  let settledList: Settled[] = [];
-  let hedgeUsed = false;
-  if (
-    early &&
-    early.identity &&
-    early.identity.brand_leggibile &&
-    early.identity.nome_leggibile &&
-    early.identity.confidenza >= 0.75
-  ) {
-    settledList = [early];
-  } else {
-    hedgeUsed = true;
-    const hedgePromise = settle('groq', PHOTO_HEDGE_MODEL, () =>
-      callPhotoGroq(image, Math.min(perCallMs, remaining()))
-    );
-    settledList = await Promise.all([primaryPromise, hedgePromise]);
-  }
-  for (const s of settledList) attempts.push(s.attempt);
-
-  const valid = settledList
-    .map((s) => s.identity)
-    .filter((x): x is PhotoIdentity => Boolean(x))
-    .sort((a, b) => completeness(b) - completeness(a));
-  let best: PhotoIdentity | null = valid[0] || null;
-
-  const disagree =
-    valid.length >= 2 &&
-    (fold(valid[0].brand_leggibile) !== fold(valid[1].brand_leggibile) ||
-      fold(valid[0].nome_leggibile) !== fold(valid[1].nome_leggibile));
-  const lowConfidence = !best || best.confidenza < 0.6 || !best.brand_leggibile || !best.nome_leggibile;
-
-  let arbiterUsed = false;
-  if ((disagree || lowConfidence) && remaining() > 1500) {
-    arbiterUsed = true;
-    const arb = await settle('gemini', PHOTO_ARBITER_MODEL, () =>
-      callPhotoGemini(PHOTO_ARBITER_MODEL, image, Math.min(perCallMs, remaining()))
-    );
-    attempts.push(arb.attempt);
-    if (arb.identity && completeness(arb.identity) >= completeness(best)) {
-      best = arb.identity;
-    }
-  }
-
-  return {
-    identity: best,
-    attempts,
-    latencyMs: Date.now() - t0,
-    arbiterUsed,
-    hedgeUsed,
-  };
+export async function arbitratePhotoSpelling(image:{mime:string;data:string},hypotheses:string[],timeoutMs=7000):Promise<{choice:string|null;attempt:PhotoAttempt}>{
+  const clean=Array.from(new Set(hypotheses.map(x=>x.trim()).filter(Boolean))).slice(0,3);
+  const t0=Date.now();
+  try{
+    const apiKey=(process.env.GEMINI_API_KEY||'').trim(); if(!apiKey) throw new Error('GEMINI_API_KEY mancante');
+    const prompt=`Guarda solo l'etichetta. Quale grafia si legge esattamente tra: ${clean.map((x,i)=>`${i+1}. ${x}`).join(' | ')}? Rispondi solo con il numero, oppure 0 se non si distingue.`;
+    const json=await fetchJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(PHOTO_ARBITER_MODEL)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt},{inline_data:{mime_type:image.mime,data:image.data}}]}],generationConfig:{thinkingConfig:{thinkingLevel:'LOW'},maxOutputTokens:16}})},timeoutMs);
+    const text=(json?.candidates?.[0]?.content?.parts||[]).map((p:any)=>p?.text||'').join('').trim();
+    const n=Number(text.match(/[0-3]/)?.[0]||0);
+    return{choice:n>=1&&n<=clean.length?clean[n-1]:null,attempt:{provider:'gemini',model:PHOTO_ARBITER_MODEL,ms:Date.now()-t0,ok:true,role:'arbitro',reason:'grafie candidate plausibili',inputTokens:Number.isFinite(json?.usageMetadata?.promptTokenCount)?json.usageMetadata.promptTokenCount:null,outputTokens:Number.isFinite(json?.usageMetadata?.candidatesTokenCount)?json.usageMetadata.candidatesTokenCount:null}};
+  }catch(e:any){return{choice:null,attempt:{provider:'gemini',model:PHOTO_ARBITER_MODEL,ms:Date.now()-t0,ok:false,error:String(e?.message||e).slice(0,200),role:'arbitro',reason:'grafie candidate plausibili',inputTokens:null,outputTokens:null}};}
 }

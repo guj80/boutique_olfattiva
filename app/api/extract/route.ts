@@ -8,8 +8,10 @@ import {
   GeminiPart,
 } from '@/lib/gemini-engine';
 import { identifyPhoto } from '@/lib/photo-identity';
-import { findCatalogCandidates } from '@/lib/catalog-candidates';
-import { checkPhotoRate, logAiCall } from '@/lib/ai-ledger';
+import { findCatalogCandidateResult } from '@/lib/catalog-candidates';
+import { checkAiBudget } from '@/lib/ai-ledger';
+import { parseAllowedLink } from '@/lib/source-policy';
+import { logAiCall } from '@/lib/ai-ledger';
 import { tavilySearch, tavilyExtract } from '@/lib/web-search';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/supabase';
@@ -760,12 +762,8 @@ function buildDirectDbPayload(
     voto_complessita: null,
     url_foto_vetrina: dbRecord.immagine_url || null,
     url_sito_ufficiale: extraLinks?.officialUrl || getKnownOfficialDomain(cleanB),
-    url_parfumo: extraLinks?.parfumoUrl || null,
-    url_fragrantica:
-      extraLinks?.fragranticaUrl ||
-      (typeof dbRecord.url === 'string' && dbRecord.url.includes('fragrantica.')
-        ? dbRecord.url
-        : null),
+    url_parfumo: null,
+    url_fragrantica: null,
     _affidabilita: 'alta',
     _avvertenze: '',
     _provenienza: {
@@ -788,10 +786,6 @@ export async function POST(req: Request) {
   const remaining = () => BUDGET_MS - (Date.now() - t0);
 
   try {
-    if (!hasAnyAiKey()) {
-      return fail('Configurazione server incompleta: nessuna chiave AI impostata.', 500);
-    }
-
     let body: Record<string, any>;
     try {
       body = await req.json();
@@ -839,50 +833,41 @@ export async function POST(req: Request) {
     // scheda solo da catalogo dopo lettura etichetta, con candidati e
     // conferma umana nel draft (mai auto-add).
     if (mode === 'foto' && image) {
-      const rate = checkPhotoRate((auth as any).user?.id || 'utente');
-      if (!rate.ok) {
-        return fail(`Tetto foto raggiunto (${rate.hourLimit}/ora, ${rate.dayLimit}/giorno).`, 429);
-      }
+      const scanId = crypto.randomUUID();
+      let budgetReason = '';
       const identityResult = await identifyPhoto(image, {
         deadlineMs: 14000,
-        hedgeMs: 1200,
         perCallMs: 7000,
+        beforeCall: async () => {
+          const b = await checkAiBudget(supabase, (auth as any).user?.id || 'utente', scanId);
+          budgetReason = b.reason || '';
+          return b.ok;
+        },
       });
+      if (!identityResult.identity && budgetReason && identityResult.attempts.length === 0) {
+        return fail(budgetReason, 429);
+      }
       for (const attempt of identityResult.attempts) {
         await logAiCall(supabase, {
-          userId: (auth as any).user?.id || null,
-          kind: 'photo-identity',
-          provider: attempt.provider,
-          model: attempt.model,
-          ms: attempt.ms,
-          ok: attempt.ok,
-          error: attempt.error || null,
+          userId: (auth as any).user?.id || null, scanId, kind: 'identity-photo',
+          role: attempt.role, reason: attempt.reason, provider: attempt.provider,
+          model: attempt.model, ms: attempt.ms, ok: attempt.ok,
+          error: attempt.error || null, inputTokens: attempt.inputTokens, outputTokens: attempt.outputTokens,
         });
       }
       const id = identityResult.identity;
-      if (!id || !id.brand_leggibile || !id.nome_leggibile) {
-        return NextResponse.json(
-          {
-            error: "Non riesco a leggere Maison e nome dalla foto. Riprova con un'immagine piu nitida o cerca per nome.",
-            identita: id,
-            candidati: [],
-            richiedeConferma: true,
-          },
-          { status: 422 }
-        );
-      }
-      const candidati = await findCatalogCandidates(
-        supabase,
-        id.brand_leggibile,
-        id.nome_leggibile,
-        id.concentrazione_leggibile
-      );
+      const found = id?.nome_leggibile
+        ? await findCatalogCandidateResult(supabase, id.brand_leggibile || '', id.nome_leggibile, id.concentrazione_leggibile)
+        : { candidati: [], stato: 'nessuno' as const, motivoStato: 'Nome non letto: riprova o cerca a mano.' };
+      const candidati = found.candidati;
       // Scheda solo dopo conferma umana del candidato (flusso Scanner:
       // /api/photo-identity -> scelta -> ricerca catalogo per nome).
       // Qui nessuna scheda, nessuna nota, nessun auto-add.
       return NextResponse.json({
         identita: id,
         candidati,
+        stato: found.stato,
+        motivoStato: found.motivoStato,
         richiedeConferma: true,
         autoAdd: false,
         noteGenerateDallaFoto: false,
@@ -897,17 +882,6 @@ export async function POST(req: Request) {
         ? await resolveCatalogPerfume(supabase, searchTarget, concentrationIn)
         : { primary: null, siblingVariants: [], sourceTable: null };
       if (lookup.primary && lookup.sourceTable) {
-        const cached = lookup.primary.cached_ai_data;
-        if (
-          cached &&
-          cached.note_testa &&
-          cached._v >= CACHE_VERSION &&
-          cached._affidabilita !== 'bassa' &&
-          cached.brand !== 'Alta Profumeria' &&
-          cached.stagione_ideale !== 'Tutte le stagioni'
-        ) {
-          return NextResponse.json({ ...cached, _modelUsed: 'supabase-verified-cache' });
-        }
         return NextResponse.json(
           buildDirectDbPayload(lookup.primary, lookup.sourceTable, lookup.siblingVariants, concentrationIn)
         );
@@ -917,7 +891,7 @@ export async function POST(req: Request) {
         {
           error: official
             ? `Non presente nel catalogo. Dominio ufficiale noto: ${official} - incolla il link del prodotto per la scheda da fonte.`
-            : 'Non presente nel catalogo. Incolla il link ufficiale, Parfumo o Fragrantica per importare la scheda da fonte.',
+            : 'Non presente nel catalogo. Incolla link casa o rivenditore autorizzato, oppure crea scheda manuale.',
           _ricercaNome: 'deterministica-catalogo',
           _dominioUfficialeNoto: official,
         },
@@ -926,10 +900,12 @@ export async function POST(req: Request) {
     }
 
     if (mode === 'url') {
-      const classified = classifySingleUrl(urlInput);
-      officialUrl = classified.officialUrl;
-      parfumoUrl = classified.parfumoUrl;
-      fragranticaUrl = classified.fragranticaUrl;
+      const allowed = parseAllowedLink(urlInput);
+      if (!allowed.ok) return fail(allowed.reason, 422);
+      if (!hasAnyAiKey()) return fail('Configurazione server incompleta: nessuna chiave AI impostata.', 500);
+      officialUrl = allowed.sourceType === 'casa' ? sanitizeProductUrl(urlInput) : null;
+      parfumoUrl = null;
+      fragranticaUrl = null;
 
       // PRE-CHECK DB anche in modalità Link: evita ricerche web inutili se già in ultranicchia_import / perfumes
       const urlHint = extractPerfumeHintFromUrl(urlInput);
@@ -968,7 +944,7 @@ export async function POST(req: Request) {
         image: null as string | null,
       }));
       pageText = ctx.text;
-      foundImage = ctx.image;
+      foundImage = null; // mai immagini altrui dal link
     }
 
     const blocks: string[] = [];
@@ -1024,6 +1000,9 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
     let modelUsed = 'ai';
     let usedGoogleSearch = false;
 
+    const extractScanId = crypto.randomUUID();
+    const budget = await checkAiBudget(supabase, (auth as any).user?.id || 'utente', extractScanId);
+    if (!budget.ok) return fail(budget.reason || 'Tetto IA raggiunto.', 429);
     try {
       if (hasGroundedContext) {
         const res = await withTimeout(
@@ -1040,13 +1019,15 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
         );
         aiText = res.text;
         modelUsed = res.modelUsed;
+        for (const a of res.attempts) await logAiCall(supabase,{userId:(auth as any).user?.id||null,scanId:extractScanId,kind:'extract',role:'estrazione',reason:'scheda da fonte ammessa',provider:a.provider,model:a.model,ms:a.latencyMs,ok:a.ok,error:a.error||null});
       } else {
         return fail(
-          'Creazione non trovata con certezza nelle fonti. Incolla il link ufficiale, Parfumo o Fragrantica.',
+          'Creazione non trovata con certezza nelle fonti. Incolla link casa o rivenditore autorizzato.',
           422
         );
       }
-    } catch (aiErr) {
+    } catch (aiErr:any) {
+      for (const a of aiErr?.attempts || []) await logAiCall(supabase,{userId:(auth as any).user?.id||null,scanId:extractScanId,kind:'extract',role:'estrazione',reason:'scheda da fonte ammessa',provider:a.provider,model:a.model,ms:a.latencyMs,ok:a.ok,error:a.error||null});
       if (dbRecord && dbRecord.brand && dbRecord.name) {
         if (!foundImage && imageJob) {
           foundImage = await withTimeout<string | null>(imageJob, 1500).catch(() => null);
@@ -1079,12 +1060,8 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
           voto_complessita: null,
           url_foto_vetrina: foundImage || dbRecord.immagine_url || null,
           url_sito_ufficiale: officialUrl || getKnownOfficialDomain(cleanB),
-          url_parfumo: parfumoUrl,
-          url_fragrantica:
-            fragranticaUrl ||
-            (typeof dbRecord.url === 'string' && dbRecord.url.includes('fragrantica.')
-              ? dbRecord.url
-              : null),
+          url_parfumo: null,
+          url_fragrantica: null,
           _affidabilita: 'alta',
           _avvertenze: 'Dati estratti dal catalogo verificato.',
           _v: CACHE_VERSION,
@@ -1094,7 +1071,7 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
 
       if (!hasGroundedContext) {
         return fail(
-          'Creazione non trovata con certezza nelle fonti web. Incolla il link ufficiale, Parfumo o Fragrantica per importare la scheda verificata.',
+          'Creazione non trovata con certezza nelle fonti web. Incolla link casa o rivenditore autorizzato.',
           422
         );
       }
@@ -1238,12 +1215,8 @@ Traduci in italiano le note del database senza alterarle e completa solo ciò ch
       voto_complessita: null,
       url_foto_vetrina: foundImage || (dbRecord && dbRecord.immagine_url) || null,
       url_sito_ufficiale: officialUrl || getKnownOfficialDomain(brand),
-      url_parfumo: parfumoUrl,
-      url_fragrantica:
-        fragranticaUrl ||
-        (typeof dbRecord?.url === 'string' && dbRecord.url.includes('fragrantica.')
-          ? dbRecord.url
-          : null),
+      url_parfumo: null,
+      url_fragrantica: null,
       _affidabilita: affidabilita,
       _avvertenze: toText(parsed.avvertenze, 240),
       _provenienza: {

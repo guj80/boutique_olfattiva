@@ -5,26 +5,15 @@ import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
-  Compass,
-  Globe,
-  Layers,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
-  Sparkles,
   Wand2,
   X,
 } from 'lucide-react';
-import {
-  supabase,
-  isCollezioneProfumo,
-  isRadarProfumo,
-  type Indosso,
-  type Profumo,
-} from '@/lib/supabase';
+import { supabase } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api-fetch';
-import { SCENT_AXES, computeScentDNA } from '@/lib/scent-dna';
 import { useAura } from './AuraProvider';
 import { normalizeFamily } from '@/lib/families';
 import { formatPerfumeNote } from '@/lib/dictionary';
@@ -69,15 +58,6 @@ function readSimili(value: unknown): SimiliCardData[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-interface OracoloContextPayload {
-  collection: string[];
-  radar: string[];
-  recentWears: string[];
-  scentDNA: Record<string, number>;
-  currentTime: string;
-  weather?: string;
-}
-
 interface QuickChip {
   id: string;
   label: string;
@@ -88,142 +68,18 @@ interface QuickChip {
 
 const MAX_INPUT_LENGTH = 1000;
 const MAX_HISTORY = 20;
-const CONTEXT_MAX_AGE_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 28000;
 
 /** Altezza indicativa della dock (16px dal fondo + ~66px di pillola) + 24px di respiro */
 const FAB_BOTTOM_OFFSET_PX = 82 + 24;
 
 const QUICK_CHIPS: QuickChip[] = [
-  {
-    id: 'wear-now',
-    label: 'Cosa indosso adesso?',
-    prompt: 'Cosa mi consigli di indossare ora considerando ultimi indossi e momento della giornata?',
-    mode: 'send',
-    icon: 'sparkles',
-  },
-  {
-    id: 'layering',
-    label: 'Idea layering',
-    prompt: 'Proponimi un layering equilibrato combinando due profumi della mia collezione.',
-    mode: 'send',
-    icon: 'layers',
-  },
-  {
-    id: 'dna-gaps',
-    label: 'Gap nel mio Scent DNA',
-    prompt: 'Analizza il mio Scent DNA: quali famiglie mancano e quale profumo del Radar dovrei testare?',
-    mode: 'send',
-    icon: 'compass',
-  },
-  {
-    id: 'verify-pyramid',
-    label: 'Verifica piramide…',
-    prompt: 'Verifica piramide olfattiva, naso e concentrazione di ',
-    mode: 'prefill',
-    icon: 'search',
-  },
-  {
-    id: 'official-site',
-    label: 'Sito ufficiale maison…',
-    prompt: 'Qual è il sito ufficiale della maison ',
-    mode: 'prefill',
-    icon: 'globe',
-  },
+  { id:'simili', label:'Simili a…', prompt:'simili a ', mode:'prefill', icon:'search' },
 ];
 
 /* ------------------------------------------------------------------ */
 /* Costruzione del contesto (dati reali da Supabase)                   */
 /* ------------------------------------------------------------------ */
-
-function clip(value: string, max: number): string {
-  const clean = value.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
-}
-
-function describePerfume(p: Profumo, withNotes: boolean): string {
-  let text = `${p.brand} – ${p.nome}`;
-  if (p.famiglia_olfattiva) text += ` [${p.famiglia_olfattiva}]`;
-  if (withNotes) {
-    const layers: Array<[string, string | null | undefined]> = [
-      ['testa', p.note_testa],
-      ['cuore', p.note_cuore],
-      ['fondo', p.note_fondo],
-    ];
-    const notes = layers
-      .filter(([, value]) => Boolean(value && value.trim()))
-      .map(([label, value]) => `${label}: ${clip(value as string, 50)}`);
-    if (notes.length > 0) text += ` — ${notes.join('; ')}`;
-  }
-  return text;
-}
-
-function momentOfDay(date: Date): string {
-  const h = date.getHours();
-  if (h >= 5 && h < 12) return 'Mattina';
-  if (h >= 12 && h < 18) return 'Pomeriggio';
-  if (h >= 18 && h < 23) return 'Sera';
-  return 'Notte';
-}
-
-function formatNow(): string {
-  const now = new Date();
-  const label = now.toLocaleString('it-IT', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  return `${label} (${momentOfDay(now)})`;
-}
-
-async function fetchContext(): Promise<OracoloContextPayload> {
-  const [profumiRes, indossiRes] = await Promise.all([
-    supabase.from('profumi').select('*').order('nome', { ascending: true }),
-    supabase
-      .from('indossi')
-      .select('id, profumo_id, created_at, momento_giornata')
-      .order('created_at', { ascending: false })
-      .limit(400),
-  ]);
-
-  if (profumiRes.error) throw profumiRes.error;
-  if (indossiRes.error) throw indossiRes.error;
-
-  const profumi = (profumiRes.data ?? []) as Profumo[];
-  const wears = (indossiRes.data ?? []) as Indosso[];
-  const byId = new Map(profumi.map((p) => [p.id, p]));
-
-  const collection = profumi.filter(isCollezioneProfumo);
-  const radar = profumi.filter(isRadarProfumo);
-
-  const recentWears: string[] = [];
-  for (const wear of wears) {
-    if (recentWears.length >= 10) break;
-    const p = byId.get(wear.profumo_id);
-    if (!p) continue;
-    const when = wear.created_at
-      ? new Date(wear.created_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })
-      : '';
-    const detail = [wear.momento_giornata, when].filter(Boolean).join(', ');
-    recentWears.push(`${p.brand} – ${p.nome}${detail ? ` (${detail})` : ''}`);
-  }
-
-  const dna = computeScentDNA(profumi, wears);
-  const scentDNA: Record<string, number> = {};
-  if (dna.hasSignal) {
-    for (const axis of SCENT_AXES) scentDNA[axis.label] = dna.rawPercent[axis.key];
-  }
-
-  return {
-    collection: collection.slice(0, 60).map((p) => describePerfume(p, true)),
-    radar: radar.slice(0, 40).map((p) => describePerfume(p, false)),
-    recentWears,
-    scentDNA,
-    currentTime: formatNow(),
-  };
-}
 
 function readErrorMessage(data: unknown): string | null {
   if (data && typeof data === 'object') {
@@ -234,19 +90,7 @@ function readErrorMessage(data: unknown): string | null {
 }
 
 function renderChipIcon(kind: QuickChip['icon'], color: string) {
-  const props = { className: 'h-3.5 w-3.5 shrink-0', style: { color } };
-  switch (kind) {
-    case 'sparkles':
-      return <Sparkles {...props} />;
-    case 'layers':
-      return <Layers {...props} />;
-    case 'compass':
-      return <Compass {...props} />;
-    case 'globe':
-      return <Globe {...props} />;
-    case 'search':
-      return <Search {...props} />;
-  }
+  return <Search className='h-3.5 w-3.5 shrink-0' style={{ color }} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -270,7 +114,6 @@ export function Oracolo() {
   const [failedKey, setFailedKey] = useState<string | null>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
-  const contextRef = useRef<{ at: number; data: OracoloContextPayload } | null>(null);
   const requestId = useRef(0);
   const idCounter = useRef(0);
   const hiddenByMe = useRef(false);
@@ -331,23 +174,6 @@ export function Oracolo() {
 
   /* ---------- contesto (lazy alla prima apertura) ---------- */
 
-  const ensureContext = useCallback(async (): Promise<OracoloContextPayload> => {
-    const cached = contextRef.current;
-    if (cached && Date.now() - cached.at < CONTEXT_MAX_AGE_MS) {
-      return { ...cached.data, currentTime: formatNow() };
-    }
-    const data = await fetchContext();
-    contextRef.current = { at: Date.now(), data };
-    return data;
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    ensureContext().catch(() => {
-      /* l'errore viene mostrato solo se l'utente invia un messaggio */
-    });
-  }, [open, ensureContext]);
-
   /* ---------- auto-scroll ---------- */
 
   useEffect(() => {
@@ -370,15 +196,6 @@ export function Oracolo() {
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
       try {
-        let context: OracoloContextPayload;
-        try {
-          context = await ensureContext();
-        } catch {
-          throw new Error(
-            'Non riesco a leggere la tua collezione in questo momento. Controlla la connessione e riprova.'
-          );
-        }
-
         const res = await apiFetch('/api/oracolo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -386,7 +203,6 @@ export function Oracolo() {
             messages: history
               .slice(-MAX_HISTORY)
               .map(({ role, content }) => ({ role, content })),
-            context,
           }),
           signal: controller.signal,
         });
@@ -426,7 +242,7 @@ export function Oracolo() {
         if (rid === requestId.current) setThinking(false);
       }
     },
-    [ensureContext]
+    []
   );
 
   const sendMessage = useCallback(
@@ -495,7 +311,6 @@ export function Oracolo() {
         ]));
       }
       if (err) throw err;
-      contextRef.current = null; // il contesto di CAMILLA va riletto
       setAddedKeys((prev) => new Set(prev).add(key));
     } catch {
       setFailedKey(key);
@@ -529,7 +344,6 @@ export function Oracolo() {
     setError(null);
     setMessages([]);
     setDraft('');
-    contextRef.current = null;
   }, []);
 
   const retry = useCallback(() => {
@@ -574,7 +388,7 @@ export function Oracolo() {
             key="camilla-fab"
             type="button"
             onClick={openSheet}
-            aria-label="Apri CAMILLA, consulente olfattiva"
+            aria-label="Apri CAMILLA, strumenti deterministici"
             title="CAMILLA"
             initial={{ opacity: 0, scale: prefersReducedMotion ? 1 : 0.6 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -611,7 +425,7 @@ export function Oracolo() {
             key="camilla-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="CAMILLA, consulente olfattiva"
+            aria-label="CAMILLA, strumenti deterministici"
             {...sheetMotion}
             style={{
               background:
@@ -635,7 +449,7 @@ export function Oracolo() {
                   style={{ color: aura.primary }}
                   className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.24em]"
                 >
-                  Consulente olfattiva
+                  Strumenti deterministici
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -669,10 +483,10 @@ export function Oracolo() {
                 {messages.length === 0 && !thinking && (
                   <div className="space-y-6 py-8 text-center">
                     <div className="space-y-2">
-                      <p className="font-serif text-3xl text-[#F6EFE4]">Chiedi a CAMILLA</p>
+                      <p className="font-serif text-3xl text-[#F6EFE4]">Simili dal catalogo</p>
                       <p className="mx-auto max-w-md text-sm leading-relaxed text-[#B8A9C9]">
-                        Analizza collezione, diario e Scent DNA, oppure verifica piramidi
-                        olfattive e siti ufficiali delle maison.
+                        Strumenti deterministici sul catalogo. Nessuna risposta generata.
+                        Scrivi maison e nome del profumo di partenza.
                       </p>
                     </div>
 
@@ -844,7 +658,7 @@ export function Oracolo() {
                         sendMessage(draft);
                       }
                     }}
-                    placeholder="Chiedi qualcosa a CAMILLA…"
+                    placeholder="simili a Maison Nome"
                     aria-label="Scrivi un messaggio a CAMILLA"
                     style={{ borderColor: `${aura.primary}40` }}
                     className="min-w-0 flex-1 rounded-full border bg-[#161024] px-5 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/50 focus:outline-none"

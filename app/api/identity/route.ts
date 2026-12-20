@@ -1,0 +1,70 @@
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { requireUser } from '@/lib/api-auth';
+import { identifyPhoto, arbitratePhotoSpelling, type PhotoAttempt } from '@/lib/photo-identity';
+import { findCatalogCandidateResult } from '@/lib/catalog-candidates';
+import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
+import { parseAllowedLink } from '@/lib/source-policy';
+export const runtime='nodejs'; export const dynamic='force-dynamic'; export const maxDuration=30;
+const MAX_IMAGE_B64_CHARS=7_000_000;
+function supabaseServer(){const url=process.env.NEXT_PUBLIC_SUPABASE_URL;const key=process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;return url&&key?createClient(url,key,{auth:{persistSession:false}}):null;}
+function parseImage(body:any){const raw=typeof body?.imageBase64==='string'?body.imageBase64:'';if(!raw||raw.length>MAX_IMAGE_B64_CHARS)return null;let mime=typeof body?.mimeType==='string'?body.mimeType.toLowerCase():'image/jpeg';let data=raw;const m=raw.match(/^data:(image\/[a-z+.-]+);base64,/i);if(m){mime=m[1].toLowerCase();data=raw.slice(m[0].length);}if(!['image/jpeg','image/png','image/webp'].includes(mime))mime='image/jpeg';return data?{mime,data}:null;}
+const clean=(v:unknown,max=120)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):'';
+function response(input:any){return NextResponse.json({richiedeConferma:true,autoAdd:false,noteGenerateDallaFoto:false,...input});}
+
+export async function POST(req:Request){
+  const auth=await requireUser(req); if(auth.error)return auth.error;
+  const userId=(auth as any).user?.id||'utente';
+  let body:any; try{body=await req.json();}catch{return NextResponse.json({error:'Richiesta non valida.'},{status:400});}
+  const mode=body?.mode==='photo'||body?.imageBase64?'photo':body?.mode==='url'||body?.url?'url':'manual';
+  const scanId=typeof body?.scanId==='string'&&/^[0-9a-f-]{36}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
+  const supabase=supabaseServer();
+  let identita:any=null, source:any={type:mode}, attempts:PhotoAttempt[]=[], ledger='nessuna chiamata IA';
+
+  if(mode==='manual'){
+    const query=clean(body.queryName||body.query,160);
+    const brand=clean(body.brand,80), nome=clean(body.nome,80)||query;
+    if(nome.length<2) return NextResponse.json({error:'Scrivi maison e nome, o almeno il nome.'},{status:400});
+    identita={brand_leggibile:brand||null,nome_leggibile:nome,concentrazione_leggibile:clean(body.concentration,60)||null,formato_ml_leggibile:null,testo_letto:query||nome};
+    source={type:'manual',label:'Ricerca a mano, zero IA'};
+  } else if(mode==='url'){
+    const link=parseAllowedLink(clean(body.url,2048));
+    if(!link.ok) return NextResponse.json({error:link.reason,source:link},{status:422});
+    identita={brand_leggibile:link.brand,nome_leggibile:link.nome,concentrazione_leggibile:link.concentrazione,formato_ml_leggibile:null,testo_letto:link.nome||''};
+    source={type:'url',sourceType:link.sourceType,host:link.host,label:link.reason,url:clean(body.url,2048)};
+  } else {
+    const image=parseImage(body);
+    if(!image) return NextResponse.json({error:'Foto mancante o troppo grande.'},{status:400});
+    let budgetReason='';
+    const result=await identifyPhoto(image,{deadlineMs:14000,perCallMs:7000,beforeCall:async()=>{
+      const b=await checkAiBudget(supabase,userId,scanId); ledger=b.ledger; budgetReason=b.reason||''; return b.ok;
+    }});
+    attempts=result.attempts; identita=result.identity;
+    if(!identita&&budgetReason&&attempts.length===0) return NextResponse.json({error:budgetReason,scanId,ledger},{status:429});
+    source={type:'photo',label:result.hedgeUsed?'Foto, ripiego tecnico dichiarato':'Foto, lettura etichetta'};
+    if(identita?.nome_leggibile){
+      let found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile,identita.concentrazione_leggibile);
+      // Arbitro solo plausibile con almeno due grafie precise da distinguere.
+      if(found.stato==='plausibile'&&found.candidati.length>=2&&attempts.length<2){
+        const hypotheses=Array.from(new Set(found.candidati.map(c=>c.nome)));
+        if(hypotheses.length>=2){
+          const b=await checkAiBudget(supabase,userId,scanId); ledger=b.ledger;
+          if(b.ok){
+            const arb=await arbitratePhotoSpelling(image,hypotheses,7000);
+            attempts.push(arb.attempt);
+            if(arb.choice){
+              identita={...identita,nome_leggibile:arb.choice};
+              found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',arb.choice,identita.concentrazione_leggibile);
+            }
+          }
+        }
+      }
+      for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:found.stato});
+      return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:found.motivoStato,source,tentativi:attempts,chiamateIa:attempts.length,ledger});
+    }
+    for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:'nessuno'});
+    return response({scanId,mode,identita,candidati:[],stato:'nessuno',motivoStato:identita?'Nome non letto: riprova o cerca a mano.':'Etichetta non letta: riprova o cerca a mano.',source,tentativi:attempts,chiamateIa:attempts.length,ledger});
+  }
+  const found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile||'',identita.concentrazione_leggibile);
+  return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:found.motivoStato,source,tentativi:[],chiamateIa:0,ledger});
+}

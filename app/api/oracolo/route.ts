@@ -46,11 +46,16 @@ export async function POST(req: Request) {
   const message = typeof lastUser?.content === 'string' ? lastUser.content.trim().slice(0, 1000) : '';
   if (!message) return NextResponse.json({ error: 'Messaggio vuoto.' }, { status: 400 });
 
-  const context = body?.context || {};
-  const owned: string[] = [
-    ...(Array.isArray(context.collection) ? context.collection : []),
-    ...(Array.isArray(context.radar) ? context.radar : []),
-  ].filter((x: unknown) => typeof x === 'string');
+  // Contesto client ignorato: posseduti letti lato server con sessione utente.
+  let owned: string[] = [];
+  try {
+    const userClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || '', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${(auth as any).token}` } },
+    });
+    const { data } = await userClient.from('profumi').select('brand,nome').limit(300);
+    owned = (data || []).map((r:any)=>`${r.brand} ${r.nome}`);
+  } catch {}
 
   if (SIMILI_PATTERN.test(message)) {
     const seed = extractSeed(message);
@@ -66,7 +71,7 @@ export async function POST(req: Request) {
     try {
       const catalog = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+        process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
         { auth: { persistSession: false, autoRefreshToken: false } }
       );
       const found = await findSimilar(catalog, [seed], { mode, limit: 5, ownedItems: owned });
