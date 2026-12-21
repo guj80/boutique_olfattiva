@@ -88,7 +88,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'hyacinth': 'Giacinto',
   'narcissus': 'Narciso',
   'honeysuckle': 'Caprifoglio',
-  'mock-orange': 'Filadelfo (Fior d’Angelo)',
+  'mock-orange': 'Filadelfo (Fior d\'Angelo)',
   'red orchid': 'Orchidea Rossa',
   'orchid': 'Orchidea',
   'blue lotus': 'Loto Blu',
@@ -105,16 +105,16 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'geranium': 'Geranio',
   'white blossoms': 'Fiori Bianchi',
   'exotic blossoms': 'Fiori Esotici',
-  'floral notes': 'Note Floreali',
+
   'blossoms': 'Fiori',
 
   // Muschi, Note Animaliche & Ambra Grigia
   'white musk': 'Muschio Bianco',
   'kashmiri musk': 'Muschio del Kashmir',
   'deer musk': 'Muschio di Cervo',
-  'tonkin musk': 'Muschio Tonkino',
+  'tonkin musk': 'Muschio del Tonchino',
   'siberian musk': 'Muschio Siberiano',
-  'musky notes': 'Note Muschiate',
+
   'musk': 'Muschio',
   'civet': 'Zibetto',
   'castoreum': 'Castoreo',
@@ -158,7 +158,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'cade oil': 'Olio di Cade',
   'driftwood': 'Legno alla Deriva',
   'blond woods': 'Legni Chiari',
-  'woody notes': 'Note Legnose',
+
   'woods': 'Legni',
   'indonesian patchouli': 'Patchouli Indonesiano',
   'patchouli': 'Patchouli',
@@ -192,7 +192,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'benzoin siam': 'Benzoino del Siam',
   'benzoin': 'Benzoino',
   'peru balsam': 'Balsamo del Perù',
-  'colombian tolu balm': 'Balsamo del Tolù',
+  'colombian tolu balm': 'Balsamo del Tolù Colombiano',
   'tolu balsam': 'Balsamo del Tolù',
   'gurjan balsam': 'Balsamo Gurjum',
   'copaiba balm': 'Balsamo di Copaiba',
@@ -219,7 +219,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'ash': 'Cenere',
   'gunpowder': 'Polvere da Sparo',
   'asphalt': 'Asfalto',
-  'rubber': 'Gomma / Caucciù',
+  'rubber': 'Gomma',
   'gasoline': 'Benzina',
   'diesel': 'Gasolio',
   'ink': 'Inchiostro',
@@ -282,7 +282,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'tomato vine': 'Foglia di Pomodoro',
   'dandelion leaf': 'Foglia di Tarassaco',
   'green leaves': 'Foglie Verdi',
-  'green notes': 'Note Verdi',
+
   'hay': 'Fieno',
   'bran': 'Crusca',
   'barley': 'Orzo',
@@ -324,7 +324,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'bourbon vanilla orpur®': 'Vaniglia Bourbon',
   'bourbon vanilla': 'Vaniglia Bourbon',
   'madagascar vanilla': 'Vaniglia del Madagascar',
-  'ugandan vanilla': 'Vaniglia dell’Uganda',
+  'ugandan vanilla': 'Vaniglia dell\'Uganda',
   'vanilla absolute': 'Assoluta di Vaniglia',
   'vanilla': 'Vaniglia',
   'tonka bean': 'Fava Tonka',
@@ -333,7 +333,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'coffee': 'Caffè',
   'cocoa bean': 'Fava di Cacao',
   'cocoa': 'Cacao',
-  'cacao': 'Cacao Assoluto',
+  'cacao': 'Cacao',
   'mexican chocolate': 'Cioccolato Messicano',
   'dark chocolate': 'Cioccolato Fondente',
   'chocolate': 'Cioccolato',
@@ -348,14 +348,14 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'hazelnut': 'Nocciola',
   'coconut milk': 'Latte di Cocco',
   'coconut': 'Cocco',
-  'cream': 'Panna / Crema',
+  'cream': 'Crema',
   'yogurt': 'Yogurt',
   'jam': 'Confettura',
   'gourmand notes': 'Note Gourmand',
   'green tea': 'Tè Verde',
   'black tea': 'Tè Nero',
   'red tea': 'Tè Rosso (Rooibos)',
-  'mate': 'Assoluta di Mate',
+  'mate': 'Mate',
   'rum': 'Rum',
   'cognac': 'Cognac',
   'whisky': 'Whisky',
@@ -368,14 +368,17 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'aquatic notes': 'Note Acquatiche',
   'sea notes': 'Note Marine',
   'seaweed': 'Alghe Marine',
-  'brine': 'Salamoia / Acqua Salmastra',
+  'brine': 'Salamoia',
   'salt': 'Sale Marino',
   'aldehydes': 'Aldeidi',
   'ozonic notes': 'Note Ozoniche',
   'dust': 'Polvere',
-  'damp': 'Terra Umida / Umidità',
+  'damp': 'Umido',
   'earth': 'Terra',
-};
+  'vanillin': 'Vanillina', 'vanilla bean': 'Bacca di Vaniglia', 'vanilla pod': 'Bacca di Vaniglia',  'tahitian vanilla': 'Vaniglia di Tahiti', 'mexican vanilla': 'Vaniglia Messicana', 'black vanilla': 'Vaniglia Nera',  'vanilla orchid': 'Orchidea Vaniglia', 'bourbon vanilla orpur': 'Vaniglia Bourbon Orpur',
+  'cassis': 'Ribes Nero', 'muguet': 'Mughetto', 'ambrette seed': 'Semi di Ambretta', 'ambrette seeds': 'Semi di Ambretta',  'ylang ylang': 'Ylang-Ylang', 'mock orange': "Filadelfo (Fior d'Angelo)", 'provencal lavender': 'Lavanda Provenzale',  'citrus': 'Agrumi', 'citrus notes': 'Note Agrumate', 'hesperidic notes': 'Note Esperidate',
+  'pomelo': 'Pomelo', 'pomegranate': 'Melograno', 'cranberry': 'Mirtillo Rosso', 'blueberry': 'Mirtillo',  'banana': 'Banana', 'grape': 'Uva', 'watermelon': 'Anguria', 'kiwi': 'Kiwi', 'guava': 'Guava', 'papaya': 'Papaya',  'quince': 'Mela Cotogna', 'rhubarb': 'Rabarbaro', 'cucumber': 'Cetriolo', 'carrot': 'Carota', 'carrot seed': 'Semi di Carota',  'mushroom': 'Fungo', 'truffle': 'Tartufo', 'milk': 'Latte', 'butter': 'Burro', 'bread': 'Pane', 'rice': 'Riso',  'cotton': 'Cotone', 'linen': 'Lino', 'paper': 'Carta', 'wax': 'Cera', 'sand': 'Sabbia', 'sea salt': 'Sale Marino',  'snow': 'Neve', 'ice': 'Ghiaccio', 'blood': 'Sangue', 'wet cement': 'Cemento Bagnato', 'geosmin': 'Geosmina',  'petrichor': 'Petrichor', 'candle wax': 'Cera di Candela', 'old books': 'Libri Antichi',
+  'aromatic': 'Aromatico', 'woody': 'Legnoso', 'earthy': 'Terroso', 'mossy': 'Muschioso', 'green': 'Verde',  'herbal': 'Erbaceo', 'floral': 'Floreale', 'white floral': 'Floreale Bianco', 'yellow floral': 'Floreale Giallo',  'fruity': 'Fruttato', 'sweet': 'Dolce', 'balsamic': 'Balsamico', 'resinous': 'Resinoso', 'smoky': 'Affumicato',  'animalic': 'Animalico', 'musky': 'Muschiato', 'powdery': 'Cipriato', 'soapy': 'Saponoso', 'clean': 'Pulito',  'aquatic': 'Acquatico', 'marine': 'Marino', 'ozonic': 'Ozonico', 'salty': 'Salino', 'fougere': 'Fougère',  'fougère': 'Fougère', 'chypre': 'Chypre', 'oriental': 'Orientale', 'gourmand': 'Gourmand', 'metallic': 'Metallico',  'mineral': 'Minerale', 'lactonic': 'Lattonico', 'creamy': 'Cremoso', 'nutty': 'Di Frutta a Guscio',  'tropical': 'Tropicale', 'alcoholic': 'Alcolico', 'spicy': 'Speziato', 'warm spicy': 'Speziato Caldo',  'fresh spicy': 'Speziato Fresco', 'soft spicy': 'Speziato Morbido', 'citrusy': 'Agrumato', 'ambery': 'Ambrato',  'leathery': 'Cuoiato', 'floral notes': 'Note Floreali', 'woody notes': 'Note Legnose', 'green notes': 'Note Verdi',  'musky notes': 'Note Muschiate',};
 
 const SORTED_ENTRIES = Object.entries(TECHNICAL_NOTES_DICTIONARY).sort(
   (a, b) => b[0].length - a[0].length
@@ -385,7 +388,7 @@ const SORTED_ENTRIES = Object.entries(TECHNICAL_NOTES_DICTIONARY).sort(
 const CANONICAL_IT_NOTES: string[] = Array.from(
   new Set([
     ...Object.values(TECHNICAL_NOTES_DICTIONARY).map((label) =>
-      label.replace(/\s*\([^)]*\)/g, '').trim()
+      label.trim()
     ),
     'Sangue',
     'Neve',
@@ -422,7 +425,7 @@ export function formatPerfumeNote(text?: string | null): string {
       if (!note) return '';
       for (const [en, it] of SORTED_ENTRIES) {
         const escaped = en.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
+    const regex = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu');
         note = note.replace(regex, it);
       }
       return note.charAt(0).toUpperCase() + note.slice(1);
@@ -453,6 +456,10 @@ export function suggestNotes(prefix: string, limit = 7): string[] {
     }
   }
 
+  for (const [en, it] of Object.entries(TECHNICAL_NOTES_DICTIONARY)) {
+    const enNorm = normalizeTerm(en); const label = it.trim();
+    if (startsWith.includes(label) || contains.includes(label)) continue;
+    if (enNorm.startsWith(q)) startsWith.push(label); else if (enNorm.includes(q)) contains.push(label);  }
   return [...startsWith, ...contains].slice(0, limit);
 }
 
@@ -463,27 +470,45 @@ export function suggestNotes(prefix: string, limit = 7): string[] {
  */
 export function getNoteSearchVariants(rawQuery: string): string[] {
   const q = normalizeTerm(rawQuery);
-  if (!q) return [];
-
   const variants = new Set<string>([q]);
-
-  for (const [en, it] of SORTED_ENTRIES) {
-    const enNorm = normalizeTerm(en);
-    const itFullNorm = normalizeTerm(it);
-    const itBaseNorm = normalizeTerm(it.replace(/\s*\([^)]*\)/g, ''));
-
-    // Match esatto sul termine base (es. "iris" -> "iris", "orris", "orris root", "florentine iris")
-    if (
-      q === itBaseNorm ||
-      q === itFullNorm ||
-      q === enNorm ||
-      (q.length >= 4 &&
-        (itBaseNorm.split(' ').includes(q) || enNorm.split(' ').includes(q)))
-    ) {
-      variants.add(enNorm);
-      variants.add(itBaseNorm);
+  if (!q) return [];
+  const ALIAS_GROUPS: string[][] = [
+    ['iris', 'orris'], ['incenso', 'incense', 'frankincense', 'olibanum', 'olibano'],
+    ['oud', 'agarwood'], ['vaniglia', 'vanilla', 'vanillina', 'vanillin'],
+    ['assenzio', 'absinth', 'absinthe', 'wormwood'], ['alloro', 'laurel', 'bay leaf'],
+    ['cacao', 'cocoa'], ['muschio', 'musk'], ['muschio di quercia', 'oakmoss'],
+    ['cedro', 'citron'], ['legno di cedro', 'cedar', 'cedarwood'],
+    ['garofano', 'carnation'], ['chiodi di garofano', 'clove', 'cloves'],
+    ['ribes nero', 'blackcurrant', 'black currant', 'cassis'],
+    ['mughetto', 'lily of the valley', 'muguet'], ['assoluta', 'absolute'],
+    ['legno', 'wood'], ['fiore', 'flower', 'blossom'], ['foglia', 'leaf'],
+    ['radice', 'root'], ['semi', 'seeds'], ['scorza', 'zest', 'peel'],
+    ['muschiato', 'musky'], ['muschioso', 'mossy'], ['cipriato', 'powdery'],
+    ['agrumato', 'citrusy'], ['legnoso', 'woody'], ['floreale', 'floral'],
+    ['fruttato', 'fruity'], ['speziato', 'spicy'], ['ambrato', 'ambery'],
+    ['cuoiato', 'leathery'], ['salino', 'salty'], ['acquatico', 'aquatic'],
+  ];
+  const GENERIC = new Set(['assoluta','absolute','legno','wood','note','notes','fiore','fiori','flower','flowers','acqua','water','olio','oil','resina','resin','semi','seed','seeds','foglia','foglie','leaf','leaves','bacca','bacche','berry','berries','radice','root','scorza','zest','peel','corteccia','bark','gemme','bud','buds','chiodi','fava','bean','latte','milk','cera','wax','burro','butter','polvere','powder','terra','earth','di','del','della','dello','dei','delle','e','the','and']);  const entries = Object.entries(TECHNICAL_NOTES_DICTIONARY).map(([en, it]) => ({
+    en: normalizeTerm(en), itFull: normalizeTerm(it),
+    itBase: normalizeTerm(it.replace(/\s*\(.*\)\s*/g, '').trim()),
+  }));
+  const addEntry = (e: { en: string; itBase: string }) => { variants.add(e.en); variants.add(e.itBase); };  const exact = entries.filter((e) => q === e.en || q === e.itBase || q === e.itFull);
+  if (exact.length) {
+    exact.forEach(addEntry);
+    for (const group of ALIAS_GROUPS) {
+      if (!group.includes(q)) continue;
+      group.forEach((g) => variants.add(g));
+      entries.filter((e) => group.includes(e.en) || group.includes(e.itBase)).forEach(addEntry);
+    }
+    return Array.from(variants).filter(Boolean);
+  }
+  const qTokens = q.split(' ').filter((t) => t.length >= 3 && !GENERIC.has(t));
+  if (qTokens.length) {
+    for (const e of entries) {
+      const enTokens = e.en.split(' '); const itTokens = e.itBase.split(' ');
+      if (qTokens.every((t) => enTokens.includes(t) || itTokens.includes(t))) addEntry(e);
     }
   }
-
-  return Array.from(variants).filter((v) => v.length >= 2);
+  for (const group of ALIAS_GROUPS) if (group.includes(q)) group.forEach((g) => variants.add(g));
+  return Array.from(variants).filter(Boolean);
 }

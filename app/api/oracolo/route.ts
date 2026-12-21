@@ -16,7 +16,7 @@ function extractSeed(message: string): string | null {
   const quoted = message.match(/["«]([^"»]{3,70})["»]/);
   if (quoted) return quoted[1].trim();
   const patterns = [
-    /simil\w*\s+(?:a|ad|di)\s+(.+)$/i,
+    /simil\w*\s+(?:a|ad|al|alla|allo|ai|agli|alle|di)?\s*\s+(.+)$/i,
     /alternativ\w*\s+(?:a|ad|di)\s+(.+)$/i,
     /mi piace\s+(.+?)(?:,|;|\?|$)/i,
     /come\s+(.+?)\s+ma\b/i,
@@ -69,11 +69,7 @@ export async function POST(req: Request) {
       ? 'sorprendimi'
       : 'vicino';
     try {
-      const catalog = supabaseUserClient(auth.token!); if (false) createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-        process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
-        { auth: { persistSession: false, autoRefreshToken: false } }
-      );
+      const catalog = supabaseUserClient(auth.token!);
       const found = await findSimilar(catalog, [seed], { mode, limit: 5, ownedItems: owned });
       if (found.seeds.length === 0) {
         return NextResponse.json({

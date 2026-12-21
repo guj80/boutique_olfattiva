@@ -7,7 +7,6 @@ import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
 import { parseAllowedLink } from '@/lib/source-policy';
 export const runtime='nodejs'; export const dynamic='force-dynamic'; export const maxDuration=30;
 const MAX_IMAGE_B64_CHARS=7_000_000;
-function supabaseServer(){const url=process.env.NEXT_PUBLIC_SUPABASE_URL;const key=process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;return url&&key?createClient(url,key,{auth:{persistSession:false}}):null;}
 function parseImage(body:any){const raw=typeof body?.imageBase64==='string'?body.imageBase64:'';if(!raw||raw.length>MAX_IMAGE_B64_CHARS)return null;let mime=typeof body?.mimeType==='string'?body.mimeType.toLowerCase():'image/jpeg';let data=raw;const m=raw.match(/^data:(image\/[a-z+.-]+);base64,/i);if(m){mime=m[1].toLowerCase();data=raw.slice(m[0].length);}if(!['image/jpeg','image/png','image/webp'].includes(mime))mime='image/jpeg';return data?{mime,data}:null;}
 const clean=(v:unknown,max=120)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):'';
 function response(input:any){return NextResponse.json({richiedeConferma:true,autoAdd:false,noteGenerateDallaFoto:false,...input});}

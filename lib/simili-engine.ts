@@ -451,12 +451,9 @@ export async function resolveSeed(supabase: any, query: string): Promise<Resolve
     .slice(0, 5);
   if (tokens.length === 0) return { query, row: null };
 
-  const anchor = [...tokens].sort((a, b) => b.length - a.length)[0];
-  const { data } = await supabase
-    .from('perfumes')
-    .select(COLS)
-    .or(`name.ilike.%${safeToken(anchor)}%,brand.ilike.%${safeToken(anchor)}%`)
-    .limit(200);
+  let seedQuery = supabase.from('perfumes').select(COLS);
+  for (const t of tokens) seedQuery = seedQuery.or(`name.ilike.%${safeToken(t)}%,brand.ilike.%${safeToken(t)}%`);
+  const { data } = await seedQuery.order('name', { ascending: true }).limit(200);
 
   let bestRow: CatalogRow | null = null;
   let bestScore = -Infinity;

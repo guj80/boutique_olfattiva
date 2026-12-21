@@ -1,7 +1,6 @@
 // app/api/ultranicchia/save-candidates/route.ts
 import { NextResponse } from 'next/server';
-import { requireUser } from '@/lib/api-auth';
-import { createClient } from '@supabase/supabase-js';
+import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
 import { randomUUID } from 'crypto';
 import {
   foldPerfumeText,
@@ -26,10 +25,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-    );
+    const supabaseAdmin = supabaseAdminClient();
 
     // Controlla duplicati tra le bozze attive e il catalogo globale ultranicchia_import
     const [existingStaging, existingGlobal] = await Promise.all([

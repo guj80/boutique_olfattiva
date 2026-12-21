@@ -656,7 +656,7 @@ export default function CollezionePage() {
                       }}
                       placeholder="Es. Sangue, Neve..."
                       style={{ borderColor: `${aura.primary}40` }}
-                      className="flex-1 rounded-[14px] bg-[#161024] border p-2.5 text-[#F6EFE4] placeholder:text-[#B8A9C9]/40 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-[14px] bg-[#161024] border p-2.5 text-[#F6EFE4] placeholder:text-[#B8A9C9]/40 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -676,7 +676,7 @@ export default function CollezionePage() {
                         <button
                           key={sug}
                           type="button"
-                          onMouseDown={(e) => {
+                          onPointerDown={(e) => {
                             e.preventDefault();
                             addIncludeNote(sug);
                           }}
@@ -733,7 +733,7 @@ export default function CollezionePage() {
                       }}
                       placeholder="Es. Vaniglia..."
                       style={{ borderColor: `${aura.primary}40` }}
-                      className="flex-1 rounded-[14px] bg-[#161024] border p-2.5 text-[#F6EFE4] placeholder:text-[#B8A9C9]/40 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-[14px] bg-[#161024] border p-2.5 text-[#F6EFE4] placeholder:text-[#B8A9C9]/40 focus:outline-none"
                     />
                     <button
                       type="button"
@@ -753,7 +753,7 @@ export default function CollezionePage() {
                         <button
                           key={sug}
                           type="button"
-                          onMouseDown={(e) => {
+                          onPointerDown={(e) => {
                             e.preventDefault();
                             addExcludeNote(sug);
                           }}
@@ -789,7 +789,7 @@ export default function CollezionePage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-28 pt-2 sm:pb-2">
                 {lastResolvedFamily && scoutFamily === 'Qualsiasi' && scoutResults.length > 0 ? (
                   <span className="font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
                     Direzione: <strong style={{ color: aura.primary }}>{lastResolvedFamily}</strong>

@@ -42,12 +42,16 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
     const sim=similarity(fn,fNome);
     const prefix=compactNome.length>=6 && fn.replace(/\s/g,'').startsWith(compactNome);
     const nameTokens=extractSearchTokens(nome), candTokens=new Set(extractSearchTokens(n));
+    const queryTokens=extractSearchTokens(`${brand} ${nome}`);
+    const fullTokens=new Set(extractSearchTokens(`${b} ${n}`));
     const tokenHits=nameTokens.filter(t=>candTokens.has(t)).length;
     let score=0; const motivi:string[]=[]; const differenze:string[]=[];
     if(exactFull){score+=90;motivi.push('maison e nome identici');}
     else if(exactName){score+=60;motivi.push('nome identico');}
     else if(sim>=0.72){score+=Math.round(sim*50);motivi.push(`nome simile (${Math.round(sim*100)}%)`);differenze.push(diffLabel(nome,n));}
     else if(prefix){score+=58;motivi.push('prefisso lungo del nome');differenze.push(diffLabel(nome,n));}
+    else if(queryTokens.length>1&&queryTokens.every(t=>fullTokens.has(t))){score+=fBrand?58:85;motivi.push('maison e parole del nome presenti nel catalogo');}
+    else if(fullTokens.size>1&&Array.from(fullTokens).every(t=>queryTokens.includes(t))){score+=fBrand?58:85;motivi.push('nome catalogo contenuto nella ricerca');}
     else if(tokenHits>0 && tokenHits===nameTokens.length){score+=55;motivi.push('tutte le parole del nome presenti');}
     else continue;
     if(fBrand){
@@ -80,9 +84,9 @@ const safePrefix=(s:string)=>extractSearchTokens(s).sort((a,b)=>b.length-a.lengt
 
 export async function findCatalogCandidateResult(supabase:any,brand:string,nome:string,concentrazione?:string|null):Promise<CandidateResult>{
   if(!supabase||!nome.trim()) return evaluateCatalogCandidates([],brand,nome,concentrazione);
-  const bp=safePrefix(brand), np=safePrefix(nome);
-  const filter=(bf:string,nf:string)=>[bp?`${bf}.ilike.%${bp}%`:'',np?`${nf}.ilike.%${np}%`:''].filter(Boolean).join(',');
-  const query=(table:string,select:string,bf:string,nf:string,limit:number)=>withTimeout(Promise.resolve(supabase.from(table).select(select).or(filter(bf,nf)).limit(limit)),3500).catch(()=>({data:[]}));
+  const prefixes=Array.from(new Set(extractSearchTokens(`${brand} ${nome}`))).map(t=>t.slice(0,5));
+  const filter=(bf:string,nf:string)=>prefixes.flatMap(p=>[`${bf}.ilike.%${p}%`,`${nf}.ilike.%${p}%`]).join(',');
+  const query=(table:string,select:string,bf:string,nf:string,limit:number)=>withTimeout(Promise.resolve(supabase.from(table).select(select).or(filter(bf,nf)).order(nf,{ascending:true}).limit(limit)),3500).catch(()=>({data:[]}));
   const [ultra,cat,coll]=await Promise.all([
     query('ultranicchia_import','id, brand, nome, concentrazione','brand','nome',200),
     query('perfumes','id, brand, name, concentration, release_year','brand','name',250),

@@ -2,8 +2,7 @@
 // link solo da casa nota o rivenditore autorizzato. Senza fonte ci si
 // ferma: niente ricerca web aperta, niente Gemini a memoria.
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-import { requireUser } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { callGeminiWithFallback, extractJsonFromAiText } from '@/lib/gemini-engine';
 import { tavilyExtract, hasTavilyKey } from '@/lib/web-search';
 import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
@@ -77,12 +76,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Inserisci un brand o un link catalogo.' }, { status: 400 });
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    const supabase =
-      supabaseUrl && supabaseKey
-        ? createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } })
-        : null;
+    const supabase = supabaseUserClient(auth.token);
 
     // Nome brand: solo catalogo locale, zero chiamate esterne.
     if (!isHttpUrl(rawInput)) {

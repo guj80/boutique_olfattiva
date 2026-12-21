@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
 import { lookup } from 'dns/promises';
 import { isIP } from 'net';
 import {
@@ -15,7 +14,7 @@ import { logAiCall } from '@/lib/ai-ledger';
 import { tavilyExtract, hasTavilyKey } from '@/lib/web-search';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/supabase';
-import { requireUser } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import {
   resolveCatalogPerfume,
   extractPerfumeHintFromUrl,
@@ -447,16 +446,7 @@ async function fetchPageContext(
   return { text: readerOk ? reader!.text : '' };
 }
 
-function getSupabaseServer() {
-  try {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !key) return null;
-    return createClient(url, key, { auth: { persistSession: false } });
-  } catch {
-    return null;
-  }
-}
+function getSupabaseServer(token: string) { return supabaseUserClient(token); }
 
 async function fetchCatalogUrl(supabase: any, rec: DbRecord): Promise<string | null> {
   const isHttp = (u: unknown): u is string =>
@@ -658,7 +648,7 @@ export async function POST(req: Request) {
 
     const mode: string = urlInput ? 'url' : image ? 'foto' : 'nome';
 
-    const supabase = getSupabaseServer();
+    const supabase = getSupabaseServer(auth.token);
     let dbRecord: DbRecord | null = null;
     let dbVariants: string[] = [];
     let dbSourceTable: 'ultranicchia' | 'perfumes' | null = null;

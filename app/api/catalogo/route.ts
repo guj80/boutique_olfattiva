@@ -97,24 +97,21 @@ export async function GET(req: Request) {
     }
 
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) return NextResponse.json({ results: [] });
 
     const supabase = supabaseUserClient(auth.token!);
 
     const anchorToken = [...tokens].sort((a, b) => b.length - a.length)[0];
 
+    const queryTable = async (table: string, select: string, nameField: string, limit: number) => {
+      let q: any = (supabase as any).from(table).select(select);
+      for (const t of tokens) q = q.or(`brand.ilike.%${t}%,${nameField}.ilike.%${t}%`);
+      return q.order(nameField, { ascending: true }).limit(limit);
+    };
     const [ultraRes, catalogRes] = await Promise.all([
-      supabase
-        .from('ultranicchia_import')
-        .select('id, nome, brand, concentrazione')
-        .or(`brand.ilike.%${anchorToken}%,nome.ilike.%${anchorToken}%`)
-        .limit(80),
-      supabase
-        .from('perfumes')
-        .select('id, name, brand, release_year, concentration')
-        .or(`brand.ilike.%${anchorToken}%,name.ilike.%${anchorToken}%`)
-        .limit(150),
+      queryTable('ultranicchia_import', 'id, nome, brand, concentrazione', 'nome', 80),
+      queryTable('perfumes', 'id, name, brand, release_year, concentration', 'name', 150),
     ]);
 
     const merged = new Map<string, CatalogSearchResult>();

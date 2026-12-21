@@ -40,10 +40,10 @@ const FAMILY_TO_ACCORDS: Record<string, string[]> = {
   Verde: ['green', 'earthy', 'mossy', 'chypre'],
   Speziata: ['warm spicy', 'fresh spicy', 'spicy', 'cinnamon'],
   Legnosa: ['woody', 'oud', 'sandalwood', 'cedar', 'patchouli'],
-  Ambrata: ['amber', 'balsamic', 'resinous', 'incense', 'smoky'],
+  Ambrata: ['amber', 'balsamic', 'resinous', 'incense'],
   Gourmand: ['sweet', 'vanilla', 'caramel', 'chocolate', 'honey', 'coffee'],
   Cuoiata: ['leather', 'animalic', 'tobacco'],
-  Muschiata: ['musky', 'powdery', 'soapy', 'clean'],
+  Muschiata: ['musky', 'soapy', 'clean'],
 };
 
 function brandKey(brand?: string | null): string {
@@ -118,11 +118,11 @@ export async function POST(req: Request) {
     const excludedKeys = new Set<string>(Array.isArray(body.excludedKeys) ? body.excludedKeys : []);
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!supabaseUrl || !supabaseKey) {
       return NextResponse.json({ error: 'Configurazione Supabase mancante.' }, { status: 500 });
     }
-    const supabase = supabaseUserClient(auth.token!); if (false) createClient(supabaseUrl!, supabaseKey!, { auth: { persistSession: false } });
+    const supabase = supabaseUserClient(auth.token!);
 
     let resolvedFamily: string | null =
       requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
@@ -141,7 +141,7 @@ export async function POST(req: Request) {
       if (includeGroups.length > 0) {
         query = query.or(
           includeGroups[0]
-            .flatMap((v) => [`note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`])
+            .flatMap((v) => [`nome.ilike.%${v}%,famiglia_originale.ilike.%${v}%,note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`])
             .join(',')
         );
       }
@@ -155,7 +155,7 @@ export async function POST(req: Request) {
           const rawFams = [r.famiglia_originale || '', ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : [])].filter(Boolean);
           if (!extractCanonicalFamilies(rawFams).includes(resolvedFamily as any)) return false;
         }
-        const blob = `${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
+        const blob = `${r.nome ?? ''} ${r.brand ?? ''} ${r.famiglia_originale ?? ''} ${(r.famiglia_tags ?? []).join(' ')} ${JSON.stringify(r.dati_completi ?? {})} ${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
         if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
         if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
         return true;
@@ -170,7 +170,7 @@ export async function POST(req: Request) {
             brand: r.brand,
             nome: r.nome,
             concentrazione: r.concentrazione || null,
-            famiglia_olfattiva: normalizeFamily(famRaw),
+            famiglia_olfattiva: resolvedFamily ?? normalizeFamily(famRaw),
             naso: r.naso || null,
             note_testa: r.note_testa || null,
             note_cuore: r.note_cuore || null,
@@ -192,7 +192,7 @@ export async function POST(req: Request) {
     if (includeGroups.length > 0) {
       query = query.or(
         includeGroups[0]
-          .flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`])
+          .flatMap((v) => [`name.ilike.%${v}%,main_accords.ilike.%${v}%,top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`])
           .join(',')
       );
     }
@@ -209,7 +209,7 @@ export async function POST(req: Request) {
     };
     let candidates = (rows || []).filter((r: any) => {
       if (!usable(r)) return false;
-      const blob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
+      const blob = `${r.name || ''} ${r.brand || ''} ${r.main_accords || ''} ${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
       if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
       if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
       return true;
@@ -217,7 +217,7 @@ export async function POST(req: Request) {
     if (candidates.length < 3 && includeGroups.length > 1) {
       candidates = (rows || []).filter((r: any) => {
         if (!usable(r)) return false;
-        const blob = `${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
+        const blob = `${r.name || ''} ${r.brand || ''} ${r.main_accords || ''} ${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
         return matchesAny(blob, includeGroups) && !(excludeGroups.length > 0 && matchesAny(blob, excludeGroups));
       });
     }
@@ -249,7 +249,7 @@ export async function POST(req: Request) {
       const testa = formatPerfumeNote(row.top_notes) || null;
       const cuore = formatPerfumeNote(row.middle_notes) || null;
       const fondo = formatPerfumeNote(row.base_notes) || null;
-      const fam = normalizeFamily(row.main_accords);
+      const fam = resolvedFamily ?? normalizeFamily(row.main_accords);
       return {
         brand: row.brand,
         nome: row.name,

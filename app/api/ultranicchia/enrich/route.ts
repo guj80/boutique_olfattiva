@@ -1,7 +1,6 @@
 // app/api/ultranicicchia/enrich/route.ts
 import { NextResponse } from 'next/server';
-import { requireUser } from '@/lib/api-auth';
-import { createClient } from '@supabase/supabase-js';
+import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
 import { enrichStagingPerfume } from '@/lib/ultranicchia-enrich';
 
 export const runtime = 'nodejs';
@@ -18,10 +17,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'stagingId mancante' }, { status: 400 });
     }
 
-    const supabaseAdmin = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-    );
+    const supabaseAdmin = supabaseAdminClient();
 
     const { data: record, error: fetchError } = await supabaseAdmin
       .from('profumi_staging')

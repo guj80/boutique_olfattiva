@@ -61,7 +61,7 @@ export const CANONICAL_FAMILY_DEFS: ReadonlyArray<CanonicalFamilyDefinition> = [
   },
   {
     family: 'Verde',
-    stems: ['verd', 'green', 'forestal', 'chypre', 'cipriat', 'terros', 'earth'],
+    stems: ['verd', 'green', 'forestal', 'chypre', 'terros', 'earth'],
     axis: 'agrumatoFresco',
     aura: { primary: '#10B981', secondary: '#0A2E22', familyLabel: 'Verde' },
   },
@@ -79,13 +79,13 @@ export const CANONICAL_FAMILY_DEFS: ReadonlyArray<CanonicalFamilyDefinition> = [
   },
   {
     family: 'Legnosa',
-    stems: ['legnos', 'woody', 'bois', 'oud', 'sandal', 'cedr', 'vetiver', 'patchouli'],
+    stems: ['legnos', 'woody', 'bois', 'oud', 'sandal', 'vetiver', 'patchouli'],
     axis: 'legnosoTerroso',
     aura: { primary: '#D97706', secondary: '#271306', familyLabel: 'Legnosa' },
   },
   {
     family: 'Muschiata',
-    stems: ['musch', 'musk', 'pulit', 'clean'],
+    stems: ['musk', 'pulit', 'clean'],
     axis: 'legnosoTerroso',
     aura: { primary: '#A78BFA', secondary: '#231347', familyLabel: 'Muschiata' },
   },
@@ -124,6 +124,23 @@ export function normalizeFamily(raw?: string | null): PureFamily | null {
   return matches.length > 0 ? matches[0] : null;
 }
 
+
+const EXTRA_STEMS: Partial<Record<PureFamily, string[]>> = {
+  Agrumata: ['orange','aranc','grapefruit','pompelmo','mandarin','lime','petitgrain','citron','yuzu','kumquat','bergamot','bergamotto','cedro'],
+  Aromatica: ['herbal','herb','lavender','sage','salvia','rosemary','rosmarin','thyme','timo','basil','basilico','mint','menta','eucalypt','camphor','canfora','angelica','artemisia','absinth','assenzio','tarragon','dragoncello','myrtle','mirto','laurel','alloro','juniper','ginepro','pine','pino','fir','abete','cypress','cipresso','conifer'],
+  Marina: ['salt','seaweed','alg','brine','salamoia','miner','ozonic','aquatic','marine'],
+  Floreale: ['rose','jasmine','violet','violett','peony','peonia','freesia','gardenia','magnolia','lily','giglio','lilac','lilla','hyacinth','giacinto','narcissus','narciso','honeysuckle','caprifoglio','orchid','orchidea','lotus','loto','carnation','garofano','cipriat','powdery'],
+  Fruttata: ['cherry','cilieg','amarena','berry','bacch','raspberry','lampon','strawberry','fragol','blackberry','mora','currant','ribes','cassis','plum','prugn','peach','pesca','apricot','albicocc','pear','pera','apple','mela','fig','fico','pineapple','ananas','mango','lychee','litchi','melon','melone','coconut','cocco','banana','grape','uva','pomegranate','melograno','kiwi','guava','papaya','passion','maracuja','quince','cotogna','rhubarb','rabarbaro','cranberry','blueberry','mirtillo'],
+  Verde: ['moss','muschio vegetale','muschio di quercia','oakmoss','leaf','fogli','grass','erba','hay','fieno','ivy','edera','tomato','galbanum','galbano','lentisco','mastic','mastice'],
+  Speziata: ['chiodi di garofano','cloves','cinnamon','pepper','pepe','ginger','zenzero','clove','chiodi','nutmeg','noce moscata','saffron','zafferan','cardamom','coriander','coriandolo','cumin','cumino','anise','anice','fennel','finocchio','licorice','liquirizia','paprika','chili','peperoncino','turmeric','curcuma'],
+  Legnosa: ['cedar','legno di cedro','cedro dell','cedro bianc','cedro della','agarwood','rosewood','palissandro','ebony','ebano','birch','betulla','guaiac','gaiac','cashmere','driftwood','teak','mahogany','mogano','walnut wood','legno di noce','bamboo','bambu','olive','olivo'],
+  Ambrata: ['benzoin','benzoino','labdanum','labdan','styrax','storace','tolu','peru','opoponax','elemi','copal','cistus','cisto','ambergris','ambra grigia','ambroxan','ambrossano'],
+  Gourmand: ['caramel','caramell','chocolate','cioccolat','cacao','cocoa','coffee','caffe','honey','miele','almond','mandorl','hazelnut','nocciol','nutty','tonka','praline','pralina','sugar','zuccher','milk','latte','butter','burro','bread','pane','rice','riso','rum','cognac','whisky','wine','vino','liqueur','liquor','boozy','vanilla','vanigl'],
+  Cuoiata: ['tobacco','suede','scamosciat','castoreum','castoreo','civet','zibetto','hyraceum','iraceo','catrame','tar','smoke','fum','smok','affumicat','ash','cenere','rubber','gomma'],
+  Muschiata: ['muschiat','musk','muschio bianco','white musk','ambrette','ambretta','soapy','sapon','clean','pulit','skin','pelle','cotton','cotone','linen','lino','muschio'],
+};
+for (const def of CANONICAL_FAMILY_DEFS) (def.stems as string[]).push(...(EXTRA_STEMS[def.family] ?? []));
+
 export function extractCanonicalFamilies(raw?: string | string[] | null): PureFamily[] {
   if (!raw) return [];
 
@@ -153,15 +170,13 @@ export function extractCanonicalFamilies(raw?: string | string[] | null): PureFa
   for (const seg of segments) {
     const lower = seg.toLowerCase().trim();
     if (!lower) continue;
-    for (const def of CANONICAL_FAMILY_DEFS) {
-      if (def.stems.some((stem) => lower.includes(stem))) {
-        if (!found.includes(def.family)) {
-          found.push(def.family);
-        }
+    const matches = CANONICAL_FAMILY_DEFS.map((def, order) => ({
+      family: def.family, order,
+      at: Math.min(...def.stems.map((stem) => lower.indexOf(stem)).filter((i) => i >= 0)), len: Math.max(0, ...def.stems.filter((stem) => lower.includes(stem)).map((stem) => stem.length)),
+    })).filter((m) => Number.isFinite(m.at));
+    const specific = matches.filter((m, i) => !matches.some((o, j) => j !== i && o.len > m.len && m.at >= o.at && m.at < o.at + o.len)); specific.sort((a, b) => a.at - b.at || a.order - b.order);
+    for (const m of specific) if (!found.includes(m.family)) found.push(m.family);
       }
-    }
-  }
-
   return found;
 }
 

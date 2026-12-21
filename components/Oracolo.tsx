@@ -397,12 +397,11 @@ export function Oracolo() {
             whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
             style={{
               bottom: `calc(env(safe-area-inset-bottom, 0px) + ${FAB_BOTTOM_OFFSET_PX}px)`,
-              right: 24,
               background:
                 'radial-gradient(circle at 30% 25%, var(--aura-1), color-mix(in srgb, var(--aura-1) 45%, var(--aura-2)))',
               boxShadow: '0 12px 32px -10px var(--aura-1)',
             }}
-            className="fixed z-[35] flex h-14 w-14 items-center justify-center rounded-full text-[#08060C]"
+            className="fixed left-6 z-[35] sm:left-auto sm:right-6 flex h-14 w-14 items-center justify-center rounded-full text-[#08060C]"
           >
             {!prefersReducedMotion && (
               <motion.span
