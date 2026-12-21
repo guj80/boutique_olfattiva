@@ -1,32 +1,37 @@
-// lib/gemini-engine.ts
-// Motore IA tagliato: primario gemini-3.5-flash-lite, arbitro/fallback
-// gemini-3.8-flash. Niente catena sequenziale 5 modelli, niente OpenRouter
-// free, niente fallback testuali ciechi, niente Search Grounding.
-// Groq vive solo come hedge foto con immagine allegata (lib/photo-identity).
-
-export type ProviderName = 'gemini' | 'groq' | 'openrouter';
+// Motore IA minimo: due modelli Gemini in sequenza, il secondo solo se il
+// primo fallisce. Niente Google Search, niente provider testuali ciechi,
+// niente riscritture decorative. Ogni tentativo passa dal controllo tetti
+// del chiamante (beforeAttempt) e riporta i token veri del provider.
+export type ProviderName = 'gemini';
 
 export interface AIPart {
   text?: string;
-  inlineData?: {
-    mimeType: string;
-    data: string;
-  };
+  inlineData?: { mimeType: string; data: string };
+}
+export type GeminiPart = AIPart;
+
+export interface AiAttempt {
+  provider: ProviderName;
+  model: string;
+  latencyMs: number;
+  ok: boolean;
+  error?: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
 }
 
 export interface AICallOptions<T = unknown> {
   temperature?: number;
   timeoutMs?: number;
-  maxRetries?: number;
   deadline?: number;
   jsonMode?: boolean;
   responseSchema?: Record<string, unknown>;
   validator?: (data: unknown) => data is T;
   systemInstruction?: string;
-  /** Attiva Google Search Grounding nativo su Gemini */
-  useGoogleSearch?: boolean;
-  /** Se true, esegue SOLO i modelli Gemini (blocca il fallback cieco su Groq/OpenRouter) */
-  onlyGemini?: boolean;
+  /** Massimo tentativi provider (1 = una sola chiamata, nessun ripiego). */
+  maxAttempts?: number;
+  /** Controllo tetti prima di ogni tentativo: false ferma tutto. */
+  beforeAttempt?: (provider: ProviderName, model: string) => Promise<boolean>;
 }
 
 export interface AIResult<T = unknown> {
@@ -35,505 +40,178 @@ export interface AIResult<T = unknown> {
   providerUsed: ProviderName;
   modelUsed: string;
   latencyMs: number;
-  attempts: Array<{provider:ProviderName;model:string;latencyMs:number;ok:boolean;error?:string}>;
+  attempts: AiAttempt[];
 }
 
-// ==========================================
-// SCHEMI STRUCTURED OUTPUT & TYPE GUARDS
-// ==========================================
-
-export interface ScentDNAResponse {
-  archetipo: string;
-  descrizione: string;
-  consiglio: string;
-}
-
-export const SCENT_DNA_SCHEMA: Record<string, unknown> = {
-  type: 'OBJECT',
-  properties: {
-    archetipo: { type: 'STRING' },
-    descrizione: { type: 'STRING' },
-    consiglio: { type: 'STRING' },
-  },
-  required: ['archetipo', 'descrizione', 'consiglio'],
-};
-
-export function isScentDNAResponse(data: unknown): data is ScentDNAResponse {
-  if (typeof data !== 'object' || data === null) return false;
-  const obj = data as Record<string, unknown>;
-  return (
-    typeof obj.archetipo === 'string' &&
-    obj.archetipo.trim().length > 0 &&
-    typeof obj.descrizione === 'string' &&
-    obj.descrizione.trim().length > 0 &&
-    typeof obj.consiglio === 'string' &&
-    obj.consiglio.trim().length > 0
-  );
-}
-
-export interface OracoloResponse {
-  reply: string;
-}
-
-export const ORACOLO_SCHEMA: Record<string, unknown> = {
-  type: 'OBJECT',
-  properties: {
-    reply: { type: 'STRING' },
-  },
-  required: ['reply'],
-};
-
-export function isOracoloResponse(data: unknown): data is OracoloResponse {
-  if (typeof data !== 'object' || data === null) return false;
-  const obj = data as Record<string, unknown>;
-  return typeof obj.reply === 'string' && obj.reply.trim().length > 0;
-}
-
-// ==========================================
-// CONFIGURAZIONE CATENA DI FALLBACK (5 MODELLI)
-// ==========================================
-
-interface ProviderTarget {
-  provider: ProviderName;
-  model: string;
-}
-
-const FALLBACK_CHAIN: ProviderTarget[] = [
-  { provider: 'gemini', model: 'gemini-3.5-flash-lite' },
-  { provider: 'gemini', model: 'gemini-3.8-flash' },
-];
-
-type LogEvent =
-  | 'SUCCESS'
-  | 'HTTP_ERROR'
-  | 'TIMEOUT'
-  | 'INVALID_JSON'
-  | 'VALIDATION_ERROR'
-  | 'MISSING_API_KEY'
-  | 'ERROR';
+const CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 
 class ProviderError extends Error {
-  constructor(
-    message: string,
-    public readonly status?: number,
-    public readonly retryable: boolean = true,
-    public readonly event: LogEvent = 'ERROR'
-  ) {
+  constructor(message: string, public readonly retryable = true) {
     super(message);
     this.name = 'ProviderError';
   }
 }
 
-// ==========================================
-// UTILITY: TIMEOUT, SANITIZZAZIONE, LOGGING
-// ==========================================
-
-function extractTextFromParts(parts: AIPart[]): string {
-  return parts
-    .map((p) => p.text ?? '')
-    .filter((t) => t.length > 0)
-    .join('\n\n');
-}
-
 function sanitizeJsonString(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-
-  if (cleaned.startsWith('{') || cleaned.startsWith('[')) {
-    return cleaned;
-  }
-
-  const objMatch = cleaned.match(/\{[\s\S]*\}/);
-  if (objMatch) return objMatch[0];
-
-  const arrMatch = cleaned.match(/\[[\s\S]*\]/);
-  if (arrMatch) return arrMatch[0];
-
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  if (cleaned.startsWith('{') || cleaned.startsWith('[')) return cleaned;
+  const obj = cleaned.match(/\{[\s\S]*\}/);
+  if (obj) return obj[0];
+  const arr = cleaned.match(/\[[\s\S]*\]/);
+  if (arr) return arr[0];
   return cleaned;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new ProviderError(`Timeout dopo ${timeoutMs}ms`, 408, true, 'TIMEOUT');
-    }
-    throw new ProviderError(
-      err instanceof Error ? err.message : 'Errore di rete sconosciuto',
-      undefined,
-      true,
-      'ERROR'
-    );
-  } finally {
-    clearTimeout(timer);
-  }
+export function extractJsonFromAiText<T = unknown>(text: string): T {
+  return JSON.parse(sanitizeJsonString(text)) as T;
 }
 
-function logAttempt(params: {
-  provider: ProviderName;
-  model: string;
-  latencyMs: number;
-  event: LogEvent;
-  attempt: number;
-  error?: string;
-}): void {
-  const payload = {
-    tag: '[AtelierLG:AI]',
-    timestamp: new Date().toISOString(),
-    ...params,
-  };
-  if (params.event !== 'SUCCESS') {
-    console.warn(`[AtelierLG:AI] ${JSON.stringify(payload)}`);
-  } else {
-    console.info(`[AtelierLG:AI] ${JSON.stringify(payload)}`);
-  }
-}
-
-function isNonRetryableStatus(status: number): boolean {
-  return (
-    status === 400 ||
-    status === 401 ||
-    status === 403 ||
-    status === 404 ||
-    status === 429 ||
-    status === 503
-  );
-}
-
-// ==========================================
-// CONNETTORI DIRETTI AI PROVIDER
-// ==========================================
-
-export async function callGeminiDirect(
+async function callGemini(
   model: string,
   parts: AIPart[],
   options: AICallOptions,
   timeoutMs: number
-): Promise<string> {
+): Promise<{ text: string; inputTokens: number | null; outputTokens: number | null }> {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new ProviderError('GEMINI_API_KEY mancante', 401, false, 'MISSING_API_KEY');
-  }
+  if (!apiKey) throw new ProviderError('GEMINI_API_KEY mancante', false);
 
-  const generationConfig: Record<string, unknown> = {};
+  const generationConfig: Record<string, unknown> = {
+    thinkingConfig: { thinkingLevel: model === 'gemini-3.5-flash-lite' ? 'MINIMAL' : 'LOW' },
+  };
   if (model !== 'gemini-3.5-flash-lite' && options.temperature !== undefined) {
     generationConfig.temperature = options.temperature;
   }
-  generationConfig.thinkingConfig = {
-    thinkingLevel: model === 'gemini-3.5-flash-lite' ? 'MINIMAL' : 'LOW',
-  };
-
-  // Con google_search attivo evitiamo responseMimeType/responseSchema per compatibilità API
-  if (options.jsonMode) { // Search Grounding tagliato: useGoogleSearch ignorato
+  if (options.jsonMode) {
     generationConfig.responseMimeType = 'application/json';
-    if (options.responseSchema) {
-      generationConfig.responseSchema = options.responseSchema;
-    }
+    if (options.responseSchema) generationConfig.responseSchema = options.responseSchema;
   }
-
   const body: Record<string, unknown> = {
     contents: [{ role: 'user', parts }],
     generationConfig,
   };
-
   if (options.systemInstruction) {
     body.system_instruction = { parts: [{ text: options.systemInstruction }] };
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent`;
-
-  const res = await fetchWithTimeout(
-    url,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(body),
-    },
-    timeoutMs
-  );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      }
+    );
+  } catch (err) {
+    throw new ProviderError(
+      err instanceof Error && err.name === 'AbortError'
+        ? `Timeout dopo ${timeoutMs}ms`
+        : err instanceof Error
+          ? err.message
+          : 'Errore di rete'
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    const retryAfter = res.headers.get('retry-after');
-    const retryInfo = retryAfter ? ` (retry-after: ${retryAfter}s)` : '';
-    throw new ProviderError(
-      `Gemini HTTP ${res.status}${retryInfo}: ${errText.slice(0, 200)}`,
-      res.status,
-      !isNonRetryableStatus(res.status),
-      'HTTP_ERROR'
-    );
+    const retryable = ![400, 401, 403, 404, 429].includes(res.status);
+    throw new ProviderError(`Gemini HTTP ${res.status}: ${errText.slice(0, 200)}`, retryable);
   }
-
   const json = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
   };
-
-  const responseParts = json.candidates?.[0]?.content?.parts ?? [];
-  const text = responseParts
-    .map((part) => part.text ?? '')
+  const text = (json.candidates?.[0]?.content?.parts ?? [])
+    .map((p) => p.text ?? '')
     .filter(Boolean)
     .join('\n');
-
-  if (!text.trim()) {
-    throw new ProviderError('Gemini ha restituito una risposta vuota', 502, true, 'ERROR');
-  }
-  return text;
-}
-
-async function callOpenAICompatible(
-  endpoint: string,
-  apiKey: string | undefined,
-  keyName: string,
-  model: string,
-  parts: AIPart[],
-  options: AICallOptions,
-  timeoutMs: number,
-  extraHeaders?: Record<string, string>
-): Promise<string> {
-  if (!apiKey) {
-    throw new ProviderError(`${keyName} mancante`, 401, false, 'MISSING_API_KEY');
-  }
-
-  const promptText = extractTextFromParts(parts);
-  const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
-
-  if (options.systemInstruction) {
-    messages.push({ role: 'system', content: options.systemInstruction });
-  }
-  if (options.jsonMode) {
-    messages.push({
-      role: 'system',
-      content:
-        'Rispondi ESCLUSIVAMENTE con un oggetto JSON valido, senza testo aggiuntivo o blocchi markdown.',
-    });
-  }
-  messages.push({ role: 'user', content: promptText });
-
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    temperature: options.temperature ?? 0.6,
+  if (!text.trim()) throw new ProviderError('Gemini ha restituito una risposta vuota');
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    text,
+    inputTokens: num(json.usageMetadata?.promptTokenCount),
+    outputTokens: num(json.usageMetadata?.candidatesTokenCount),
   };
-
-  if (options.jsonMode) {
-    body.response_format = { type: 'json_object' };
-  }
-
-  const res = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        ...extraHeaders,
-      },
-      body: JSON.stringify(body),
-    },
-    timeoutMs
-  );
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    const retryAfter = res.headers.get('retry-after');
-    const retryInfo = retryAfter ? ` (retry-after: ${retryAfter}s)` : '';
-    throw new ProviderError(
-      `HTTP ${res.status}${retryInfo}: ${errText.slice(0, 200)}`,
-      res.status,
-      !isNonRetryableStatus(res.status),
-      'HTTP_ERROR'
-    );
-  }
-
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-
-  const text = json.choices?.[0]?.message?.content;
-  if (!text || !text.trim()) {
-    throw new ProviderError('Risposta vuota dal provider', 502, true, 'ERROR');
-  }
-  return text;
 }
-
-export async function callGroqDirect(
-  model: string,
-  parts: AIPart[],
-  options: AICallOptions,
-  timeoutMs: number
-): Promise<string> {
-  return callOpenAICompatible(
-    'https://api.groq.com/openai/v1/chat/completions',
-    process.env.GROQ_API_KEY,
-    'GROQ_API_KEY',
-    model,
-    parts,
-    options,
-    timeoutMs
-  );
-}
-
-export async function callOpenRouterDirect(..._args: any[]): Promise<string> {
-  throw new ProviderError('OpenRouter tagliato: non piu usato', 410, false, 'ERROR');
-}
-
-// ==========================================
-// ORCHESTRATORE FALLBACK CHAIN
-// ==========================================
 
 export async function callAIWithFallback<T = unknown>(
   parts: AIPart[],
   options: AICallOptions<T> = {}
 ): Promise<AIResult<T>> {
-  const defaultTimeout = options.timeoutMs ?? 8000;
-  const maxRetries = options.maxRetries ?? 1;
-  const globalDeadline = options.deadline ?? Date.now() + 25000;
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const deadline = options.deadline ?? Date.now() + 25000;
+  const maxAttempts = Math.max(1, Math.min(CHAIN.length, options.maxAttempts ?? CHAIN.length));
+  const attempts: AiAttempt[] = [];
   const errors: string[] = [];
-  const attempts: AIResult['attempts'] = [];
 
-  // Una parte immagine puo' essere letta solo dai modelli Gemini di questa catena:
-  // il percorso Groq/OpenRouter estrae solo il testo e scarterebbe la foto in silenzio,
-  // rispondendo senza averla vista. Con un'immagine la catena resta Gemini anche se
-  // il chiamante dimentica onlyGemini.
-  const hasImage = parts.some((p) => p.inlineData);
-  const activeChain =
-    options.onlyGemini || hasImage
-      ? FALLBACK_CHAIN.filter((t) => t.provider === 'gemini')
-      : FALLBACK_CHAIN;
-
-  for (const target of activeChain) {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      const remaining = globalDeadline - Date.now();
-      if (remaining <= 500) {
-        throw new Error(`Deadline globale superata. Errori precedenti: ${errors.join(' | ')}`);
+  for (const model of CHAIN.slice(0, maxAttempts)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 500) break;
+    if (options.beforeAttempt && !(await options.beforeAttempt('gemini', model))) {
+      const err = new Error('Tetto chiamate raggiunto prima della chiamata IA.') as Error & {
+        attempts?: AiAttempt[];
+        budgetBlocked?: boolean;
+      };
+      err.attempts = attempts;
+      err.budgetBlocked = true;
+      throw err;
+    }
+    const start = Date.now();
+    try {
+      const out = await callGemini(model, parts, options, Math.min(timeoutMs, remaining));
+      let data: T | undefined;
+      let finalText = out.text;
+      if (options.jsonMode || options.validator) {
+        const cleaned = sanitizeJsonString(out.text);
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(cleaned);
+        } catch {
+          throw new ProviderError('JSON malformato restituito dal modello');
+        }
+        if (options.validator && !options.validator(parsed)) {
+          throw new ProviderError('Validazione schema fallita: risposta scartata');
+        }
+        data = parsed as T;
+        finalText = cleaned;
       }
-
-      const effectiveTimeout = Math.min(defaultTimeout, remaining);
-      const start = Date.now();
-
-      try {
-        let rawText: string;
-
-        switch (target.provider) {
-          case 'gemini':
-            rawText = await callGeminiDirect(target.model, parts, options, effectiveTimeout);
-            break;
-          case 'groq':
-            rawText = await callGroqDirect(target.model, parts, options, effectiveTimeout);
-            break;
-          case 'openrouter':
-            rawText = await callOpenRouterDirect(target.model, parts, options, effectiveTimeout);
-            break;
-        }
-
-        let validatedData: T | undefined;
-        let finalText = rawText;
-
-        if (options.jsonMode || options.validator) {
-          const cleaned = sanitizeJsonString(rawText);
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(cleaned);
-          } catch {
-            throw new ProviderError(
-              'JSON malformato restituito dal modello',
-              422,
-              true,
-              'INVALID_JSON'
-            );
-          }
-
-          if (options.validator && !options.validator(parsed)) {
-            throw new ProviderError(
-              'Validazione schema (type guard) fallita: risposta scartata',
-              422,
-              true,
-              'VALIDATION_ERROR'
-            );
-          }
-
-          validatedData = parsed as T;
-          finalText = cleaned;
-        }
-
-        const latencyMs = Date.now() - start;
-        logAttempt({
-          provider: target.provider,
-          model: target.model,
-          latencyMs,
-          event: 'SUCCESS',
-          attempt,
-        });
-
-        attempts.push({provider:target.provider,model:target.model,latencyMs,ok:true});
-        return {
-          attempts,
-          text: finalText,
-          data: validatedData,
-          providerUsed: target.provider,
-          modelUsed: target.model,
-          latencyMs,
-        };
-      } catch (err) {
-        const latencyMs = Date.now() - start;
-        const message = err instanceof Error ? err.message : String(err);
-        const retryable = err instanceof ProviderError ? err.retryable : true;
-        const event: LogEvent = err instanceof ProviderError ? err.event : 'ERROR';
-
-        logAttempt({
-          provider: target.provider,
-          model: target.model,
-          latencyMs,
-          event,
-          attempt,
-          error: message,
-        });
-
-        attempts.push({provider:target.provider,model:target.model,latencyMs,ok:false,error:message.slice(0,200)});
-        errors.push(`${target.provider}/${target.model}: ${message}`);
-
-        if (!retryable || attempt === maxRetries) {
-          break;
-        }
-
-        await new Promise((r) => setTimeout(r, 350 * attempt));
-      }
+      const latencyMs = Date.now() - start;
+      attempts.push({
+        provider: 'gemini',
+        model,
+        latencyMs,
+        ok: true,
+        inputTokens: out.inputTokens,
+        outputTokens: out.outputTokens,
+      });
+      return { text: finalText, data, providerUsed: 'gemini', modelUsed: model, latencyMs, attempts };
+    } catch (err) {
+      const latencyMs = Date.now() - start;
+      const message = err instanceof Error ? err.message : String(err);
+      attempts.push({
+        provider: 'gemini',
+        model,
+        latencyMs,
+        ok: false,
+        error: message.slice(0, 200),
+        inputTokens: null,
+        outputTokens: null,
+      });
+      errors.push(`gemini/${model}: ${message}`);
+      if (err instanceof ProviderError && !err.retryable) break;
     }
   }
-
-  const err = new Error(`Tutti i provider AI hanno fallito. Dettagli: ${errors.slice(-4).join(' | ')}`) as Error & { attempts?: AIResult['attempts'] };
+  const err = new Error(
+    `Chiamata IA fallita. Dettagli: ${errors.slice(-2).join(' | ') || 'deadline superata'}`
+  ) as Error & { attempts?: AiAttempt[] };
   err.attempts = attempts;
   throw err;
 }
 
-// ==========================================
-// EXPORT RETROCOMPATIBILI
-// ==========================================
-
-export type GeminiPart = AIPart;
-
 export const callGeminiWithFallback = callAIWithFallback;
-
-export function extractJsonFromAiText<T = unknown>(text: string): T {
-  const cleaned = sanitizeJsonString(text);
-  return JSON.parse(cleaned) as T;
-}
-
-export async function callOpenRouterFree(..._args: any[]): Promise<{ text: string; modelUsed: string }> {
-  throw new Error('OpenRouter free tagliato: seconda chiamata note rimossa');
-}

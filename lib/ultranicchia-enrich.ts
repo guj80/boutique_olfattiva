@@ -1,6 +1,11 @@
-// lib/ultranicchia-enrich.ts
+// Arricchimento ultra-nicchia tagliato: una sola ricerca Tavily su domini
+// ammessi (casa nota o rivenditori noti), al massimo una lettura pagina,
+// una sola chiamata IA. Aggregatori tagliati, niente web aperto, niente
+// immagini altrui. Ogni chiamata esterna passa prima da tetti e registro.
 import { callAIWithFallback } from '@/lib/gemini-engine';
-import { tavilySearch, tavilyExtract } from '@/lib/web-search';
+import { tavilySearch, tavilyExtract, hasTavilyKey } from '@/lib/web-search';
+import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
+import { classifySourceUrl, officialHostForBrand, RETAILER_HOSTS } from '@/lib/source-policy';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { normalizeFamily } from '@/lib/families';
 
@@ -12,20 +17,17 @@ export interface EnrichedPerfumeData {
   famiglia_originale: string | null;
 }
 
-const BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+export interface EnrichContext {
+  supabase: any;
+  userId: string;
+  scanId: string;
+}
 
 function isEnrichedData(data: unknown): data is EnrichedPerfumeData {
   if (!data || typeof data !== 'object') return false;
   const d = data as Record<string, unknown>;
   const ok = (v: unknown) => v === undefined || v === null || typeof v === 'string';
-  return (
-    ok(d.note_testa) &&
-    ok(d.note_cuore) &&
-    ok(d.note_fondo) &&
-    ok(d.naso) &&
-    ok(d.famiglia_originale)
-  );
+  return ok(d.note_testa) && ok(d.note_cuore) && ok(d.note_fondo) && ok(d.naso) && ok(d.famiglia_originale);
 }
 
 function cleanField(v: string | null | undefined): string | null {
@@ -54,16 +56,12 @@ function splitAndFormatNotes(raw: string | null | undefined): string[] {
     .filter((n) => n.length >= 2);
 }
 
-/**
- * Garantisce che nessuna nota compaia in più di uno strato (Testa, Cuore, Fondo).
- */
 function deduplicatePyramid(
   rawTesta: string | null | undefined,
   rawCuore: string | null | undefined,
   rawFondo: string | null | undefined
 ): { note_testa: string | null; note_cuore: string | null; note_fondo: string | null } {
   const seen = new Set<string>();
-
   const filterLayer = (raw: string | null | undefined): string | null => {
     const unique: string[] = [];
     for (const note of splitAndFormatNotes(raw)) {
@@ -74,241 +72,189 @@ function deduplicatePyramid(
     }
     return unique.length > 0 ? unique.join(', ') : null;
   };
-
-  const note_testa = filterLayer(rawTesta);
-  const note_cuore = filterLayer(rawCuore);
-  const note_fondo = filterLayer(rawFondo);
-
-  return { note_testa, note_cuore, note_fondo };
+  return {
+    note_testa: filterLayer(rawTesta),
+    note_cuore: filterLayer(rawCuore),
+    note_fondo: filterLayer(rawFondo),
+  };
 }
 
-/**
- * Estrae l'immagine principale del flacone (og:image / twitter:image) da Parfumo o dal sito ufficiale.
- */
-async function extractBottleImageFromPage(pageUrl: string): Promise<string | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3800);
-  try {
-    const res = await fetch(pageUrl, {
-      headers: {
-        'User-Agent': BROWSER_UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7',
-      },
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-
-    const html = (await res.text()).slice(0, 120_000);
-    const patterns = [
-      /<meta[^>]+property=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image:secure_url["']/i,
-      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i,
-    ];
-
-    for (const regex of patterns) {
-      const m = html.match(regex);
-      const raw = m?.[1]?.replace(/&amp;/g, '&').trim();
-      if (!raw || raw.startsWith('data:')) continue;
-      if (/(logo|favicon|avatar|placeholder|banner|default)/i.test(raw)) continue;
-
-      try {
-        const resolved = new URL(raw, pageUrl);
-        if (resolved.protocol === 'http:') resolved.protocol = 'https:';
-        return resolved.toString();
-      } catch {
-        continue;
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const MAX_SCAN_CALLS = 3; // search + extract + IA, mai oltre
 
 export async function enrichStagingPerfume(
   brand: string,
   nome: string,
-  sourceLabel: 'web_search_ai' | 'batch_web_ai'
+  ctx: EnrichContext
 ): Promise<{
-  status: 'success' | 'not_found' | 'ai_failed';
+  status: 'success' | 'not_found' | 'ai_failed' | 'budget';
   updatePayload: Record<string, any>;
   data?: EnrichedPerfumeData;
   fonteUrl?: string;
+  error?: string;
 }> {
-  // 1. Ricerca mirata su Parfumo, Fragrantica e Basenotes
-  let webData = await tavilySearch(
-    `"${brand}" "${nome}" perfume OR profumo notes OR "note di"`,
-    {
-      maxResults: 5,
-      timeoutMs: 5500,
-      includeDomains: [
-        'parfumo.com',
-        'parfumo.net',
-        'fragrantica.it',
-        'fragrantica.com',
-        'basenotes.com',
-      ],
-    }
-  ).catch(() => null);
-
-  // 2. Fallback su web aperto (siti ufficiali e profumerie artistiche)
-  if (!webData || webData.results.length === 0) {
-    webData = await tavilySearch(
-      `"${brand}" "${nome}" perfume OR profumo notes OR descrizione`,
-      {
-        maxResults: 5,
-        timeoutMs: 5500,
-      }
-    ).catch(() => null);
-  }
-
-  if (!webData || webData.results.length === 0) {
-    return {
-      status: 'not_found',
-      updatePayload: {
-        stato: 'needs_review',
-        motivo_review: ['nessuna_fonte_trovata'],
-      },
-    };
-  }
-
-  // Ordina dando priorità a Parfumo (più pulito per testo e boccette)
-  const sortedResults = [...webData.results].sort((a, b) => {
-    const score = (u: string) =>
-      u.includes('parfumo.') ? 3 : u.includes('fragrantica.') ? 2 : 1;
-    return score(b.url) - score(a.url);
+  const notFound = (motivo: string) => ({
+    status: 'not_found' as const,
+    updatePayload: { stato: 'needs_review', motivo_review: [motivo] },
   });
+  if (!hasTavilyKey()) return notFound('ricerca_non_configurata');
 
-  const fonteUrl = sortedResults[0].url;
-  const parfumoUrl =
-    sortedResults.find((r) => /parfumo\.(com|net)\/perfumes\//i.test(r.url))?.url || null;
+  const officialHost = officialHostForBrand(brand);
+  const domains = officialHost ? [officialHost, ...RETAILER_HOSTS] : RETAILER_HOSTS;
 
-  let contextText = webData.contextText?.trim() || '';
-
-  // 3. Lettura reale delle prime 2 pagine + estrazione automatica boccetta da Parfumo/fonte
-  const urlsToExtract = sortedResults.slice(0, 2).map((r) => r.url);
-  const imageTargetUrl = parfumoUrl || fonteUrl;
-
-  const [extractedPages, bottleImageUrl] = await Promise.all([
-    Promise.all(
-      urlsToExtract.map((u) => tavilyExtract(u, 5500).catch(() => null))
-    ),
-    imageTargetUrl
-      ? extractBottleImageFromPage(imageTargetUrl).catch(() => null)
-      : Promise.resolve(null),
-  ]);
-
-  const fullPagesText = extractedPages
-    .filter((t): t is string => Boolean(t && t.trim().length > 150))
-    .map((t) => t.trim().slice(0, 4200))
-    .join('\n\n---\n\n');
-
-  if (fullPagesText) {
-    contextText = `${fullPagesText}\n\n${contextText}`;
+  // 1. Una sola ricerca, solo domini ammessi.
+  const budget1 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
+    maxScanCalls: MAX_SCAN_CALLS,
+  });
+  if (!budget1.ok) {
+    return { status: 'budget', error: budget1.reason, updatePayload: { stato: 'needs_review', motivo_review: ['tetto_chiamate'] } };
   }
+  const tSearch = Date.now();
+  const webData = await tavilySearch(`"${brand}" "${nome}" perfume notes`, {
+    maxResults: 5,
+    timeoutMs: 5500,
+    includeDomains: domains,
+  }).catch(() => null);
+  await logAiCall(ctx.supabase, {
+    userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich-search', role: 'altro',
+    reason: 'una ricerca su domini ammessi', provider: 'tavily', model: 'search',
+    ms: Date.now() - tSearch, ok: Boolean(webData),
+    error: webData ? null : 'nessun risultato su fonti ammesse',
+  });
+  if (!webData || webData.results.length === 0) return notFound('nessuna_fonte_ammessa');
 
-  if (!contextText) {
-    return {
-      status: 'not_found',
-      updatePayload: {
-        stato: 'needs_review',
-        motivo_review: ['nessuna_fonte_trovata'],
-      },
-    };
+  // Solo fonti ammesse che nominano davvero brand e creazione.
+  const brandKey = foldKey(brand);
+  const nomeKey = foldKey(nome);
+  const admitted = webData.results
+    .map((r) => ({ ...r, source: classifySourceUrl(r.url) }))
+    .filter((r) => r.source.ok)
+    .filter((r) => {
+      const hay = foldKey(`${r.title} ${r.url} ${r.content}`);
+      return hay.includes(nomeKey) && (hay.includes(brandKey) || r.source.sourceType === 'casa');
+    })
+    .sort((a, b) => (a.source.sourceType === 'casa' ? 0 : 1) - (b.source.sourceType === 'casa' ? 0 : 1));
+  if (admitted.length === 0) return notFound('nessuna_fonte_ammessa');
+
+  const fonte = admitted[0];
+  let contextText = `${fonte.title}\n${fonte.content}`.trim();
+
+  // 2. Al massimo una lettura pagina, solo se lo snippet non basta.
+  if (contextText.length < 600) {
+    const budget2 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
+      maxScanCalls: MAX_SCAN_CALLS,
+    });
+    if (budget2.ok) {
+      const tExtract = Date.now();
+      const pageText = await tavilyExtract(fonte.url, 5500).catch(() => null);
+      await logAiCall(ctx.supabase, {
+        userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich-extract', role: 'altro',
+        reason: 'una lettura pagina fonte ammessa', provider: 'tavily', model: 'extract',
+        ms: Date.now() - tExtract, ok: Boolean(pageText),
+        error: pageText ? null : 'lettura pagina fallita',
+      });
+      if (pageText && pageText.trim().length > 150) {
+        contextText = pageText.trim().slice(0, 6000);
+      }
+    }
   }
+  if (contextText.length < 120) return notFound('fonte_insufficiente');
 
   const prompt = `Sei un catalogatore tecnico di profumeria ultra-nicchia.
-Estrai i dati tecnici SOLO per questo profumo:
+Estrai i dati tecnici SOLO per questo profumo, SOLO dal testo fonte:
 Brand: "${brand}"
 Nome: "${nome}"
 
-Testo web:
+Testo fonte (${fonte.source.sourceType === 'casa' ? 'sito della casa' : 'rivenditore autorizzato'}):
 ---
-${contextText.slice(0, 7500)}
+${contextText.slice(0, 6000)}
 ---
 
 REGOLE TASSATIVE:
-1. PIRAMIDE DIVISA: se il testo divide già le note in Testa, Cuore e Fondo, rispetta esattamente quella divisione (in italiano, separate da virgola).
-2. PIRAMIDE LINEARE: se il testo elenca le note in un unico elenco senza dividerle in strati (es. "La fragranza contiene note di Miele, Cera d'Api, Tabacco..."), prendi ESATTAMENTE quelle note e distribuiscile nei 3 strati per volatilità.
-3. NOTE NEL TESTO DESCRITTIVO / NARRATIVO: se non esiste né una piramide né un elenco puntato, ma gli ingredienti o gli accordi sono raccontati dentro la descrizione testuale del profumo (es. "un accordo freddo di giglio bianco, incenso, terra umida e resine..." oppure "con sentori di sangue, ferro, rosa appassita e muschio"), estrai ESATTAMENTE quegli ingredienti/materie prime citati nel testo narrativo e distribuiscili per volatilità:
-   - note_testa: agrumi, frutti, note fresche/verdi/acquatiche/alcoliche/metalliche, spezie leggere.
-   - note_cuore: fiori, miele, cera d'api, tabacco, erbe aromatiche, spezie calde, note gourmand.
-   - note_fondo: legni (oud, sandalo, cedro), muschi, resine, ambra, vaniglia, cuoio, incenso, terra, muschio vegetale.
-4. ZERO DUPLICATI: ogni ingrediente deve comparire in UN SOLO strato.
-5. Estrai "naso" (profumiere) e "famiglia_originale" (es. "Orientale Speziato", "Legnosa", "Ambrata"). Se assenti, metti null.
-6. NON inventare MAI ingredienti assenti dal testo e ignora profumi correlati di altri brand.
-7. Rispondi SOLO con JSON valido:
+1. Se la fonte divide le note in Testa, Cuore e Fondo, rispetta quella divisione (in italiano, separate da virgola).
+2. Se la fonte elenca le note senza dividerle, distribuisci esattamente quelle note nei 3 strati per volatilita, senza aggiungerne.
+3. Ogni ingrediente in un solo strato. Niente note assenti dal testo, niente profumi correlati.
+4. "naso" e "famiglia_originale" solo se scritti nella fonte, altrimenti null.
+5. Rispondi SOLO con JSON valido:
 {"note_testa": null, "note_cuore": null, "note_fondo": null, "naso": null, "famiglia_originale": null}`;
 
-  const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
-    jsonMode: true,
-    validator: isEnrichedData,
-    onlyGemini: false,
-    temperature: 0.1,
-    timeoutMs: 9500,
-  });
-
-  if (!aiResult.data) {
+  // 3. Una sola chiamata IA, tetto controllato prima.
+  let budgetReason = '';
+  try {
+    const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
+      jsonMode: true,
+      validator: isEnrichedData,
+      temperature: 0.1,
+      timeoutMs: 9500,
+      maxAttempts: 1,
+      beforeAttempt: async () => {
+        const b = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
+          maxScanCalls: MAX_SCAN_CALLS,
+        });
+        budgetReason = b.reason || '';
+        return b.ok;
+      },
+    });
+    for (const a of aiResult.attempts) {
+      await logAiCall(ctx.supabase, {
+        userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich', role: 'estrazione',
+        reason: 'scheda da fonte ammessa', provider: a.provider, model: a.model,
+        ms: a.latencyMs, ok: a.ok, error: a.error || null,
+        inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+      });
+    }
+    if (!aiResult.data) {
+      return { status: 'ai_failed', updatePayload: { stato: 'needs_review', motivo_review: ['ai_estrazione_fallita'] } };
+    }
+    const deduped = deduplicatePyramid(
+      aiResult.data.note_testa,
+      aiResult.data.note_cuore,
+      aiResult.data.note_fondo
+    );
+    const normalized: EnrichedPerfumeData = {
+      note_testa: deduped.note_testa,
+      note_cuore: deduped.note_cuore,
+      note_fondo: deduped.note_fondo,
+      naso: cleanField(aiResult.data.naso),
+      famiglia_originale:
+        normalizeFamily(cleanField(aiResult.data.famiglia_originale)) ||
+        cleanField(aiResult.data.famiglia_originale),
+    };
+    const hasAnyNote = Boolean(normalized.note_testa || normalized.note_cuore || normalized.note_fondo);
+    const hasFullPyramid = Boolean(normalized.note_testa && normalized.note_cuore && normalized.note_fondo);
     return {
-      status: 'ai_failed',
+      status: 'success',
+      data: normalized,
+      fonteUrl: fonte.url,
       updatePayload: {
-        stato: 'needs_review',
-        motivo_review: ['ai_estrazione_fallita'],
+        note_testa: normalized.note_testa,
+        note_cuore: normalized.note_cuore,
+        note_fondo: normalized.note_fondo,
+        naso: normalized.naso,
+        famiglia_originale: normalized.famiglia_originale,
+        dati_completi: hasFullPyramid,
+        stato: hasAnyNote ? 'pending' : 'needs_review',
+        motivo_review: hasAnyNote ? [] : ['note_non_trovate_in_fonte'],
+        fonte_dettagli: [
+          {
+            fonte: fonte.source.sourceType === 'casa' ? 'sito_casa' : 'rivenditore_autorizzato',
+            url: fonte.url,
+            data_estrazione: new Date().toISOString(),
+          },
+        ],
       },
     };
+  } catch (err: any) {
+    for (const a of err?.attempts || []) {
+      await logAiCall(ctx.supabase, {
+        userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich', role: 'estrazione',
+        reason: 'scheda da fonte ammessa', provider: a.provider, model: a.model,
+        ms: a.latencyMs, ok: a.ok, error: a.error || null,
+        inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+      });
+    }
+    if (err?.budgetBlocked) {
+      return { status: 'budget', error: budgetReason || 'Tetto chiamate raggiunto.', updatePayload: { stato: 'needs_review', motivo_review: ['tetto_chiamate'] } };
+    }
+    return { status: 'ai_failed', updatePayload: { stato: 'needs_review', motivo_review: ['ai_estrazione_fallita'] } };
   }
-
-  const deduped = deduplicatePyramid(
-    aiResult.data.note_testa,
-    aiResult.data.note_cuore,
-    aiResult.data.note_fondo
-  );
-
-  const normalized: EnrichedPerfumeData = {
-    note_testa: deduped.note_testa,
-    note_cuore: deduped.note_cuore,
-    note_fondo: deduped.note_fondo,
-    naso: cleanField(aiResult.data.naso),
-    famiglia_originale:
-      normalizeFamily(cleanField(aiResult.data.famiglia_originale)) ||
-      cleanField(aiResult.data.famiglia_originale),
-  };
-
-  const hasAnyNote = Boolean(
-    normalized.note_testa || normalized.note_cuore || normalized.note_fondo
-  );
-  const hasFullPyramid = Boolean(
-    normalized.note_testa && normalized.note_cuore && normalized.note_fondo
-  );
-
-  const updatePayload: Record<string, any> = {
-    note_testa: normalized.note_testa,
-    note_cuore: normalized.note_cuore,
-    note_fondo: normalized.note_fondo,
-    naso: normalized.naso,
-    famiglia_originale: normalized.famiglia_originale,
-    dati_completi: hasFullPyramid,
-    stato: hasAnyNote ? 'pending' : 'needs_review',
-    motivo_review: hasAnyNote ? [] : ['note_non_trovate_in_fonte'],
-    fonte_dettagli: [
-      {
-        fonte: sourceLabel,
-        url: fonteUrl,
-        data_estrazione: new Date().toISOString(),
-      },
-    ],
-  };
-
-  if (bottleImageUrl) {
-    updatePayload.immagine_url = bottleImageUrl;
-  }
-
-  return { status: 'success', updatePayload, data: normalized, fonteUrl };
 }

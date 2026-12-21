@@ -69,7 +69,7 @@ export async function POST(req: Request) {
         brand_canonico: cleanBrand,
         nome,
         concentrazione: conc,
-        fonte_lista: 'web_search',
+        fonte_lista: 'catalogo_o_fonte_ammessa',
         fonte_dettagli: [],
         stato: 'pending',
       });

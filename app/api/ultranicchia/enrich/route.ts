@@ -33,11 +33,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Record non trovato' }, { status: 404 });
     }
 
-    const result = await enrichStagingPerfume(
-      record.brand_canonico,
-      record.nome,
-      'web_search_ai'
-    );
+    const result = await enrichStagingPerfume(record.brand_canonico, record.nome, {
+      supabase: supabaseAdmin,
+      userId: (auth as any).user?.id || 'utente',
+      scanId: crypto.randomUUID(),
+    });
 
     const { error: updateError } = await supabaseAdmin
       .from('profumi_staging')
@@ -50,9 +50,11 @@ export async function POST(req: Request) {
       return NextResponse.json({
         updated: false,
         error:
-          result.status === 'not_found'
-            ? 'Nessuna fonte web trovata per questo profumo.'
-            : "L'AI non ha restituito dati validi.",
+          result.status === 'budget'
+            ? result.error || 'Tetto giornaliero di chiamate raggiunto.'
+            : result.status === 'not_found'
+              ? 'Nessuna fonte ammessa trovata: serve casa o rivenditore autorizzato.'
+              : "L'AI non ha restituito dati validi.",
       });
     }
 

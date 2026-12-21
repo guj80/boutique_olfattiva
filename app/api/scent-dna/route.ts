@@ -1,10 +1,7 @@
 import { NextResponse } from 'next/server';
-import {
-  callAIWithFallback,
-  SCENT_DNA_SCHEMA,
-  isScentDNAResponse,
-  ScentDNAResponse,
-} from '@/lib/gemini-engine';
+// Scent DNA solo locale e deterministico: nessuna chiamata IA, nessuna
+// riscrittura. Gli assi arrivano gia calcolati dalla collezione vera.
+interface ScentDNAResponse { archetipo: string; descrizione: string; consiglio: string; }
 import { requireUser } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
@@ -128,11 +125,6 @@ function cleanTokens(value: unknown): string[] {
   return out;
 }
 
-function clip(value: string, max: number): string {
-  const clean = value.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
-}
-
 export async function POST(req: Request) {
   const auth = await requireUser(req);
   if (auth.error) return auth.error;
@@ -158,45 +150,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Dati del profilo olfattivo incompleti o non validi.' }, { status: 400 });
   }
 
-  const dominantFamilies = cleanTokens(body.dominantFamilies);
   const topNotes = cleanTokens(body.topNotes);
 
-  const prompt = `Sei un valutatore tecnico di profumeria per l'archivio personale Atelier LG.
-Analizza SOLO questi dati oggettivi della collezione e degli indossi dell'utente (non inventare profumi, brand o note):
-- Distribuzione assi olfattivi (%): ${JSON.stringify(axes)}
-- Famiglie dominanti: ${dominantFamilies.length > 0 ? dominantFamilies.join(', ') : 'Non specificate'}
-- Materie prime ricorrenti: ${topNotes.length > 0 ? topNotes.join(', ') : 'Non specificate'}
-
-STILE OBBLIGATORIO:
-- Registro asciutto, tecnico, da scheda di laboratorio olfattivo.
-- VIETATI titoli poetici o da oroscopo (no "Nomade", "Alchimista", "Custode", "Ribelle", "Ombre", "Luce").
-- VIETATI aggettivi enfatici o pubblicitari (no "seducente", "magnetico", "irresistibile", "sofisticato").
-
-Restituisci ESCLUSIVAMENTE un oggetto JSON con:
-- "archetipo": etichetta strutturale sintetica dell'accordo dominante in italiano, 2-4 parole (es. "Struttura Legnosa & Resina", "Asse Cuoiato & Spezie", "Equilibrio Esperidato & Verde")
-- "descrizione": 2 frasi fattuali e sobrie sull'equilibrio tra gli assi e sulle materie prime ricorrenti
-- "consiglio": 1 frase tecnica e concreta su quale famiglia o nota complementare può bilanciare la rotazione`;
-
-  try {
-    const res = await callAIWithFallback<ScentDNAResponse>([{ text: prompt }], {
-      jsonMode: true,
-      responseSchema: SCENT_DNA_SCHEMA,
-      validator: isScentDNAResponse,
-      temperature: 0.25,
-      deadline: Date.now() + 20000,
-    });
-
-    if (res.data) {
-      return NextResponse.json({
-        archetipo: clip(res.data.archetipo, 60),
-        descrizione: clip(res.data.descrizione, 520),
-        consiglio: clip(res.data.consiglio, 240),
-      });
-    }
-  } catch (err) {
-    console.warn('[scent-dna] AI non disponibile, attivo salvagente locale:', err);
-  }
-
   const fallback = buildLocalScentDNA(axes, topNotes);
-  return NextResponse.json({ ...fallback, _fallback: 'local' });
+  return NextResponse.json({ ...fallback, _fallback: 'local', _fonte: 'calcolo locale' });
 }
