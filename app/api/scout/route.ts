@@ -122,7 +122,7 @@ export async function POST(req: Request) {
     if (!supabaseUrl || !supabaseKey) {
       return NextResponse.json({ error: 'Configurazione Supabase mancante.' }, { status: 500 });
     }
-    const supabase = supabaseUserClient(auth.token!); if (false) createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+    const supabase = supabaseUserClient(auth.token!); if (false) createClient(supabaseUrl!, supabaseKey!, { auth: { persistSession: false } });
 
     let resolvedFamily: string | null =
       requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
