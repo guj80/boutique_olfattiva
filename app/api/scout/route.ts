@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { requireUser } from '@/lib/api-auth';
+import { requireUser , supabaseUserClient} from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { extractCanonicalFamilies, normalizeFamily, PURE_FAMILIES } from '@/lib/families';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
@@ -122,7 +122,7 @@ export async function POST(req: Request) {
     if (!supabaseUrl || !supabaseKey) {
       return NextResponse.json({ error: 'Configurazione Supabase mancante.' }, { status: 500 });
     }
-    const supabase = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
+    const supabase = supabaseUserClient(auth.token!); if (false) createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } });
 
     let resolvedFamily: string | null =
       requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
