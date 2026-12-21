@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { requireUser } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -100,7 +100,7 @@ export async function GET(req: Request) {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) return NextResponse.json({ results: [] });
 
-    const supabase = createClient(url, key, { auth: { persistSession: false } });
+    const supabase = supabaseUserClient(auth.token!);
 
     const anchorToken = [...tokens].sort((a, b) => b.length - a.length)[0];
 
