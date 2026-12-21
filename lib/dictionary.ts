@@ -354,7 +354,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'jam': 'Confettura',
   'gourmand notes': 'Note Gourmand',
   'green tea': 'Tè Verde',
-  'black tea': 'Tè Nero',
+  'black tea': 'Tè Nero', 'tea': 'Tè',
   'red tea': 'Tè Rosso (Rooibos)',
   'mate': 'Mate',
   'rum': 'Rum',
