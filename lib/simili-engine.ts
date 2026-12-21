@@ -450,18 +450,20 @@ export async function resolveSeed(supabase: any, query: string): Promise<Resolve
     .filter((t) => t.length >= 2 && !STOPWORDS.has(t))
     .slice(0, 5);
   if (tokens.length === 0) return { query, row: null };
+  const coreTokens = tokens.filter((t) => !/^\d+$/.test(t));
+  const searchTokens = coreTokens.length > 0 ? coreTokens : tokens;
 
   let seedQuery = supabase.from('perfumes').select(COLS);
-  for (const t of tokens) seedQuery = seedQuery.or(`name.ilike.%${safeToken(t)}%,brand.ilike.%${safeToken(t)}%`);
+  for (const t of searchTokens) seedQuery = seedQuery.or(`name.ilike.%${safeToken(t)}%,brand.ilike.%${safeToken(t)}%`);
   const { data } = await seedQuery.order('name', { ascending: true }).limit(200);
 
   let bestRow: CatalogRow | null = null;
   let bestScore = -Infinity;
   for (const r of (data || []) as CatalogRow[]) {
     const full = fold(`${r.brand || ''} ${r.name || ''}`).replace(/[^a-z0-9 ]/g, '');
-    if (!tokens.every((t) => full.includes(t))) continue;
+    if (!searchTokens.every((t) => full.includes(t))) continue;
     // più corto = più probabile versione base; più voti = più probabile quello giusto
-    const score = 100 - full.length + 8 * Math.log10(1 + (r.rating_count || 0));
+    const score = (tokens.every((t) => full.includes(t)) ? 40 : 0) + 100 - full.length + 8 * Math.log10(1 + (r.rating_count || 0));
     if (score > bestScore) {
       bestScore = score;
       bestRow = r;
