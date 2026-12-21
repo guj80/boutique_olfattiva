@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { requireUser , supabaseUserClient} from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { extractCanonicalFamilies, normalizeFamily, PURE_FAMILIES } from '@/lib/families';
-import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
+import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic'; import { assessPerfumeSheet, isEligibleForSuggestion } from '@/lib/catalogo-qualita';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -148,7 +148,7 @@ export async function POST(req: Request) {
       const { data: rows, error } = await query;
       if (error) throw new Error(`Errore query ultranicchia: ${error.message}`);
       const valid = (rows || []).filter((r: any) => {
-        if (!r?.brand || !r?.nome) return false;
+        if (!r?.brand || !r?.nome) return false; if (!isEligibleForSuggestion({ brand: r.brand, name: r.nome, famiglia: r.famiglia_originale, accordi: r.famiglia_tags, note_testa: r.note_testa, note_cuore: r.note_cuore, note_fondo: r.note_fondo })) return false;
         const pair = makeScoutPairKey(r.brand, r.nome);
         if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
         if (resolvedFamily) {
@@ -181,14 +181,14 @@ export async function POST(req: Request) {
             url_foto_vetrina: r.immagine_url || null,
           };
         });
-      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length });
+      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: proposals.length < 3 ? 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.' : null, qualita: { candidati: (rows || []).length, eleggibili: valid.length } });
     }
 
     let query = supabase
       .from('perfumes')
       .select('id, name, brand, release_year, concentration, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url')
       .order('rating_count', { ascending: false, nullsFirst: false })
-      .limit(600);
+      .limit(1000);
     if (includeGroups.length > 0) {
       query = query.or(
         includeGroups[0]
@@ -205,7 +205,7 @@ export async function POST(req: Request) {
     const usable = (r: any) => {
       if (!r?.brand || !r?.name) return false;
       const pair = makeScoutPairKey(r.brand, r.name);
-      return !ownedKeys.has(pair) && !excludedKeys.has(pair);
+      return !ownedKeys.has(pair) && !excludedKeys.has(pair) && isEligibleForSuggestion(r);
     };
     let candidates = (rows || []).filter((r: any) => {
       if (!usable(r)) return false;
