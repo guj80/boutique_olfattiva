@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { requireUser } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { identifyPhoto, arbitratePhotoSpelling, type PhotoAttempt } from '@/lib/photo-identity';
 import { findCatalogCandidateResult } from '@/lib/catalog-candidates';
 import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
@@ -18,7 +18,7 @@ export async function POST(req:Request){
   let body:any; try{body=await req.json();}catch{return NextResponse.json({error:'Richiesta non valida.'},{status:400});}
   const mode=body?.mode==='photo'||body?.imageBase64?'photo':body?.mode==='url'||body?.url?'url':'manual';
   const scanId=typeof body?.scanId==='string'&&/^[0-9a-f-]{36}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
-  const supabase=supabaseServer();
+  const supabase=supabaseUserClient((auth as any).token);
   let identita:any=null, source:any={type:mode}, attempts:PhotoAttempt[]=[], ledger='nessuna chiamata IA';
 
   if(mode==='manual'){
