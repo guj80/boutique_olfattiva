@@ -276,6 +276,7 @@ const TECHNICAL_NOTES_DICTIONARY: Record<string, string> = {
   'wormwood': 'Assenzio',
   'davana': 'Davana',
   'immortelle': 'Elicriso (Immortelle)',
+'everlasting flower': 'Elicriso (Immortelle)', 'helichrysum': 'Elicriso (Immortelle)', 'tobacco flower': 'Fiore di Tabacco', 'lapsang souchong': 'Lapsang Souchong',
   'cannabis': 'Cannabis',
   'hemp': 'Canapa',
   'ivy': 'Edera',
