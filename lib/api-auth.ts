@@ -47,3 +47,16 @@ export async function requireUser(req: Request) {
 
   return { user, token };
 }
+
+// Client dati con JWT utente: PostgREST usa il ruolo authenticated
+// (grant + policy RLS su perfumes), senza service role ne' anon.
+export function supabaseUserClient(token: string) {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL || '',
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+    {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: 'Bearer ' + token } },
+    }
+  );
+}
