@@ -122,7 +122,7 @@ export default function CollezionePage() {
   }, [vistaParam, setCustomAura]);
 
   useEffect(() => {
-    fetchProfumi();
+    fetchProfumi(); apiFetch('/api/catalogo/qualita').then((r) => r.json()).then((d) => setCatalogQuality(d.catalogo || null)).catch(() => setCatalogQuality(null));
   }, []);
 
   useEffect(() => {
@@ -1090,7 +1090,7 @@ export default function CollezionePage() {
               </div>
               <UltranicchiaDrafts
                 onRefresh={() => {
-                  fetchProfumi();
+                  fetchProfumi(); apiFetch('/api/catalogo/qualita').then((r) => r.json()).then((d) => setCatalogQuality(d.catalogo || null)).catch(() => setCatalogQuality(null));
                   showToast('Archivio aggiornato.');
                 }}
               />
