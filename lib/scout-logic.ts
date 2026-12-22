@@ -38,12 +38,7 @@ export interface ScoutResponse {
 }
 
 export function normalizeScoutKey(value?: string | null): string {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 export function makeScoutPairKey(brand?: string | null, name?: string | null): string {
@@ -55,25 +50,19 @@ function proposalKey(item: ScoutProposal): string {
 }
 
 function hasCompleteSheet(item: ScoutProposal): boolean {
-  return isEligibleForSuggestion({
-    brand: item.brand,
-    name: item.nome,
-    famiglia: item.famiglia_olfattiva,
-    accordi: item.accordi ?? item.famiglia_olfattiva,
-    note_testa: item.note_testa,
-    note_cuore: item.note_cuore,
-    note_fondo: item.note_fondo,
-  });
+  return isEligibleForSuggestion({ brand: item.brand, name: item.nome, famiglia: item.famiglia_olfattiva, accordi: item.accordi ?? item.famiglia_olfattiva, note_testa: item.note_testa, note_cuore: item.note_cuore, note_fondo: item.note_fondo });
 }
 
-export function filterNewProposals(items: ScoutProposal[], existingKeys: Set<string>): ScoutProposal[] {
-  const seen = new Set<string>();
+export function ownedListForPrompt(owned: { brand?: string | null; nome?: string | null }[]): string {
+  return owned.map((p) => `${String(p.brand || '').trim()} ${String(p.nome || '').trim()}`.trim()).filter(Boolean).join(', ');
+}
+
+export function filterNewProposals(proposals: ScoutProposal[], ownedKeys: string[] = []): ScoutProposal[] {
+  const seen = new Set<string>(ownedKeys);
   const out: ScoutProposal[] = [];
-  for (const item of items || []) {
+  for (const item of proposals || []) {
     const key = proposalKey(item);
-    if (!key || key === '|' || seen.has(key) || existingKeys.has(key)) continue;
-    // Difesa in profondita: anche se una vecchia API restituisse una scheda
-    // senza note, il client non la propone mai.
+    if (!key || key === '|' || seen.has(key)) continue;
     if (!hasCompleteSheet(item)) continue;
     seen.add(key);
     out.push(item);
@@ -81,35 +70,28 @@ export function filterNewProposals(items: ScoutProposal[], existingKeys: Set<str
   return out;
 }
 
-export async function collectScoutProposals(filters: ScoutFilters, existingKeys: Set<string>): Promise<ScoutResponse> {
+export async function collectProposals(filters: ScoutFilters, ownedKeys: string[] = [], excludedKeys: string[] = []): Promise<ScoutResponse> {
   const collected: ScoutProposal[] = [];
-  const collectedKeys = new Set<string>(existingKeys);
+  const seen = new Set<string>([...ownedKeys, ...excludedKeys]);
   let resolvedFamily: string | null = null;
   let totalMatches = 0;
   let avviso: string | null = null;
   let qualita: ScoutResponse['qualita'];
-
   for (let attempt = 0; attempt < 4 && collected.length < 3; attempt += 1) {
-    const res = await apiFetch('/api/scout', {
-      method: 'POST',
-      body: JSON.stringify({ ...filters, excludeKeys: Array.from(collectedKeys) }),
-    });
+    const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, excludeKeys: Array.from(seen) }) });
     const data = (await res.json()) as ScoutResponse;
     resolvedFamily = data.resolvedFamily ?? resolvedFamily;
     totalMatches = data.totalMatches ?? totalMatches;
     avviso = data.avviso ?? avviso;
     qualita = data.qualita ?? qualita;
-    const fresh = filterNewProposals(data.proposals || [], collectedKeys);
+    const fresh = filterNewProposals(data.proposals || [], Array.from(seen));
     if (fresh.length === 0) break;
     for (const item of fresh) {
       if (collected.length >= 3) break;
       collected.push(item);
-      collectedKeys.add(proposalKey(item));
+      seen.add(proposalKey(item));
     }
   }
-
-  if (collected.length < 3 && !avviso) {
-    avviso = 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.';
-  }
+  if (collected.length < 3 && !avviso) avviso = 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.';
   return { proposals: collected, resolvedFamily, totalMatches, avviso: collected.length < 3 ? avviso : null, qualita };
 }
