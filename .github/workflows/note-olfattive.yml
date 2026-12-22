@@ -1,8 +1,8 @@
 name: Verifica note olfattive
 on:
-  pull_request:
+  workflow_dispatch:
   push:
-    branches: [main, note-olfattive-backfill]
+    branches: [main]
 jobs:
   verifica:
     runs-on: ubuntu-latest
