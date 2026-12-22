@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 // quante sono eleggibili per Scout/suggerimenti.
 export async function GET(req: Request) {
   const auth = await requireUser(req);
-  if (auth.response) return auth.response;
+  if (auth.error) return auth.error;
   const supabase = supabaseUserClient(auth.token);
   const rows: PerfumeSheetInput[] = [];
   const pageSize = 1000;
