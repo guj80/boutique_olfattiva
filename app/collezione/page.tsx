@@ -611,7 +611,7 @@ export default function CollezionePage() {
               <p className="text-xs text-[#B8A9C9]">
                 {scoutMode === 'ultranicchia'
                   ? 'Maison radicali e materie prime non convenzionali dal tuo archivio curato.'
-                  : 'Tre interpretazioni della stessa direzione olfattiva: Designer · Nicchia · Artistico.'}
+                  : 'Tre interpretazioni della stessa direzione olfattiva: Designer · Nicchia · Artistico.'}</p>{scoutNotice && <p className="text-xs text-amber-200/90 mt-2">{scoutNotice}</p>}{catalogQuality && <p className="text-[11px] text-white/50 mt-1">Catalogo {catalogQuality.totale}: senza note {catalogQuality.senza_note}, senza famiglia {catalogQuality.senza_famiglia}, senza accordi {catalogQuality.senza_accordi}, eleggibili {catalogQuality.eleggibili_suggerimenti}, Sangue {catalogQuality.con_nota_sangue}, Neve {catalogQuality.con_nota_neve}.</p>}<p className="hidden">
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
