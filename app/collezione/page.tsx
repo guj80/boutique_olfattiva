@@ -87,7 +87,7 @@ export default function CollezionePage() {
   const [excludeNotes, setExcludeNotes] = useState<string[]>([]);
   const [currentExcludeInput, setCurrentExcludeInput] = useState('');
   const [excludeFocused, setExcludeFocused] = useState(false);
-  const [scoutResults, setScoutResults] = useState<ScoutProposal[]>([]);
+  const [scoutResults, setScoutResults] = useState<ScoutProposal[]>([]); const [scoutNotice, setScoutNotice] = useState<string | null>(null); const [catalogQuality, setCatalogQuality] = useState<any>(null);
   const [activeScoutIdx, setActiveScoutIdx] = useState<number>(0);
   const [scoutHistory, setScoutHistory] = useState<ScoutHistoryEntry[]>([]);
   const [seenScoutKeys, setSeenScoutKeys] = useState<string[]>([]);
@@ -226,7 +226,7 @@ export default function CollezionePage() {
         seenScoutKeys
       );
 
-      setScoutResults(response.proposals);
+      setScoutResults(response.proposals); setScoutNotice(response.avviso || (response.qualita ? `Schede complete: ${response.qualita.eleggibili}/${response.qualita.candidati} candidati; esclusi incompleti ${response.qualita.esclusi_scheda_incompleta ?? 0}.` : null));
       setActiveScoutIdx(0);
       if (response.resolvedFamily) setLastResolvedFamily(response.resolvedFamily);
 
