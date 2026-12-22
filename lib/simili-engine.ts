@@ -369,7 +369,7 @@ export function rankSimilar(
     const prof = profileOf(row);
     const perSeed = seedProfiles.map((sp) => partsBetween(sp, prof));
     const combined = perSeed.map(combine);
-    if (combined.some((c) => c.coverage < 0.5)) continue; // dati insufficienti
+    if (combined.some((c) => c.coverage < 0.5)) continue; if (!isEligibleForSuggestion(row)) continue; // dati insufficienti
 
     const score = geoMean(combined.map((c) => c.score));
     const pop = popularity(row.rating_count);
