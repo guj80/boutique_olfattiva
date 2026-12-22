@@ -53,8 +53,8 @@ function hasCompleteSheet(item: ScoutProposal): boolean {
   return isEligibleForSuggestion({ brand: item.brand, name: item.nome, famiglia: item.famiglia_olfattiva, accordi: item.accordi ?? item.famiglia_olfattiva, note_testa: item.note_testa, note_cuore: item.note_cuore, note_fondo: item.note_fondo });
 }
 
-export function ownedListForPrompt(owned: { brand?: string | null; nome?: string | null }[]): string {
-  return owned.map((p) => `${String(p.brand || '').trim()} ${String(p.nome || '').trim()}`.trim()).filter(Boolean).join(', ');
+export function ownedListForPrompt(owned: { brand?: string | null; nome?: string | null }[]): string[] {
+  return owned.map((p) => makeScoutPairKey(p.brand, p.nome)).filter((k) => k !== '|');
 }
 
 export function filterNewProposals(proposals: ScoutProposal[], ownedKeys: string[] = []): ScoutProposal[] {
