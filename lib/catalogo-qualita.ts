@@ -1,32 +1,48 @@
-// Criterio unico di qualita scheda. Metrica note: vuota/lineare/parziale/completa,
-// includendo note_olfattive lineari (non ripartite) oltre a testa/cuore/fondo.
+// Criterio unico di qualita scheda: chi suggerisce (quiz, finder, profili)
+// usa SOLO schede eleggibili. Metrica note vuota/lineare/parziale/completa,
+// includendo note_olfattive lineari oltre a testa/cuore/fondo.
 import { classificaNote } from './note-olfattive.mjs';
 export type PerfumeSheetInput = {
-  brand?: string | null; marca?: string | null; name?: string | null; nome?: string | null;
-  family?: string | null; famiglia?: string | null;
-  main_accords?: string | string[] | null; accordi?: string | string[] | null;
-  top_notes?: string | string[] | null; middle_notes?: string | string[] | null; base_notes?: string | string[] | null;
-  note_testa?: string | string[] | null; note_cuore?: string | string[] | null; note_fondo?: string | string[] | null;
-  note_olfattive?: string | string[] | null; descrizione?: string | null;
-  note?: { testa?: string | string[] | null; cuore?: string | string[] | null; fondo?: string | string[] | null } | null;
+  brand?: string | null;
+  name?: string | null;
+  family?: string | null;
+  main_accords?: string | string[] | null;
+  top_notes?: string | string[] | null;
+  middle_notes?: string | string[] | null;
+  base_notes?: string | string[] | null;
+  note_olfattive?: string | string[] | null;
+  descrizione?: string | null;
 };
 export type SheetAssessment = {
-  eleggibile: boolean; issues: string[]; layers: ReturnType<typeof perfumeNoteLayers>;
-  note_state: string; note_class: string;
+  eligible: boolean;
+  missing: string[];
+  noteCount: number;
+  layerCount: number;
+  noteState: string;
+  noteClass: string;
 };
-const PLACEHOLDERS = new Set(['', 'unknown', 'sconosciuta', 'sconosciuto', 'n/d', 'nd', 'none', 'null', '-', 'non dichiarate', 'non dichiarata']);
+const GENERIC = new Set([
+  'note di testa', 'note di cuore', 'note di fondo',
+  'top notes', 'middle notes', 'base notes', 'head notes', 'heart notes',
+]);
 export function parseSheetList(value: string | string[] | null | undefined): string[] {
-  const raw = Array.isArray(value) ? value : String(value || '').split(/[,;|]/);
-  const seen = new Set<string>(); const out: string[] = [];
-  for (const item of raw) { const clean = String(item || '').trim(); const key = clean.toLowerCase();
-    if (PLACEHOLDERS.has(key) || seen.has(key)) continue; seen.add(key); out.push(clean); }
+  const items = Array.isArray(value) ? value : String(value || '').split(/[,;|•·]/);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = String(item || '').replace(/\s+/g, ' ').trim();
+    const key = clean.toLowerCase();
+    if (!clean || GENERIC.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
   return out;
 }
 export function perfumeNoteLayers(p: PerfumeSheetInput) {
   return {
-    testa: parseSheetList(p.top_notes ?? p.note_testa ?? p.note?.testa),
-    cuore: parseSheetList(p.middle_notes ?? p.note_cuore ?? p.note?.cuore),
-    fondo: parseSheetList(p.base_notes ?? p.note_fondo ?? p.note?.fondo),
+    testa: parseSheetList(p.top_notes),
+    cuore: parseSheetList(p.middle_notes),
+    fondo: parseSheetList(p.base_notes),
     lineari: parseSheetList(p.note_olfattive),
   };
 }
@@ -34,45 +50,47 @@ export function statoNote(p: PerfumeSheetInput) {
   const l = perfumeNoteLayers(p);
   return classificaNote({ testa: l.testa, cuore: l.cuore, fondo: l.fondo, lineari: l.lineari, descrizione: p.descrizione ?? '' });
 }
-export function hasSufficientNotes(p: PerfumeSheetInput): boolean {
-  const l = perfumeNoteLayers(p);
-  const layers = [l.testa, l.cuore, l.fondo].filter((x) => x.length > 0);
-  const distinct = new Set([...l.testa, ...l.cuore, ...l.fondo, ...l.lineari].map((x) => x.toLowerCase()));
-  return distinct.size >= 2 && (layers.length >= 2 || (layers.length === 0 && l.lineari.length >= 2));
-}
-export function sheetQualityIssues(p: PerfumeSheetInput): string[] {
-  const issues: string[] = [];
-  const stato = statoNote(p).stato;
-  if (stato === 'vuota') issues.push('note_non_dichiarate');
-  if (stato === 'lineare') issues.push('note_lineari_non_ripartite');
-  if (stato === 'parziale') issues.push('piramide_parziale');
-  if (!hasSufficientNotes(p) && stato !== 'vuota') issues.push('note_insufficienti');
-  if (!String(p.family ?? p.famiglia ?? '').trim()) issues.push('famiglia_mancante');
-  if (parseSheetList(p.main_accords ?? p.accordi).length === 0) issues.push('accordi_mancanti');
-  return issues;
-}
-export function isEligibleForSuggestion(p: PerfumeSheetInput): boolean {
-  return sheetQualityIssues(p).filter((i) => i !== 'note_lineari_non_ripartite').length === 0;
-}
 export function assessPerfumeSheet(p: PerfumeSheetInput): SheetAssessment {
+  const layers = perfumeNoteLayers(p);
+  const layerCount = [layers.testa, layers.cuore, layers.fondo].filter((x) => x.length > 0).length;
+  const distinct = new Set(
+    [...layers.testa, ...layers.cuore, ...layers.fondo, ...layers.lineari].map((x) => x.toLowerCase())
+  );
+  const noteCount = distinct.size;
   const c = statoNote(p);
-  return { eleggibile: isEligibleForSuggestion(p), issues: sheetQualityIssues(p),
-    layers: perfumeNoteLayers(p), note_state: c.stato, note_class: c.classe };
+  const missing: string[] = [];
+  if (!String(p.brand || '').trim()) missing.push('brand');
+  if (!String(p.name || '').trim()) missing.push('nome');
+  if (!String(p.family || '').trim()) missing.push('famiglia');
+  if (parseSheetList(p.main_accords).length === 0) missing.push('accordi');
+  if (noteCount < 2) missing.push('note_insufficienti');
+  if (layerCount < 2 && layers.lineari.length < 2) missing.push('livelli_note_insufficienti');
+  return { eligible: missing.length === 0, missing, noteCount, layerCount, noteState: c.stato, noteClass: c.classe };
 }
 export function summarizeCatalogQuality(rows: PerfumeSheetInput[]) {
-  const s = { totale: rows.length, eleggibili: 0, suggeribili: 0, senza_note: 0, note_vuote: 0,
-    note_lineari: 0, note_parziali: 0, note_complete: 0, classe_A: 0, classe_B: 0, classe_C: 0,
-    classe_D: 0, senza_famiglia: 0, senza_accordi: 0 };
-  for (const p of rows) {
-    const c = statoNote(p);
-    if (c.stato === 'vuota') { s.note_vuote++; s.senza_note++; }
-    if (c.stato === 'lineare') s.note_lineari++;
-    if (c.stato === 'parziale') s.note_parziali++;
-    if (c.stato === 'completa') s.note_complete++;
-    s[`classe_${c.classe}` as 'classe_A' | 'classe_B' | 'classe_C' | 'classe_D']++;
-    if (!String(p.family ?? p.famiglia ?? '').trim()) s.senza_famiglia++;
-    if (parseSheetList(p.main_accords ?? p.accordi).length === 0) s.senza_accordi++;
-    if (isEligibleForSuggestion(p)) { s.eleggibili++; s.suggeribili++; }
+  const summary = {
+    totale: rows.length, eleggibili: 0, non_eleggibili: 0,
+    senza_brand: 0, senza_nome: 0, senza_famiglia: 0, senza_accordi: 0,
+    senza_note: 0, note_insufficienti: 0, livelli_insufficienti: 0,
+    note_vuote: 0, note_lineari: 0, note_parziali: 0, note_complete: 0,
+    classe_A: 0, classe_B: 0, classe_C: 0, classe_D: 0,
+  };
+  for (const row of rows) {
+    const a = assessPerfumeSheet(row);
+    if (a.eligible) summary.eleggibili += 1;
+    else summary.non_eleggibili += 1;
+    if (a.missing.includes('brand')) summary.senza_brand += 1;
+    if (a.missing.includes('nome')) summary.senza_nome += 1;
+    if (a.missing.includes('famiglia')) summary.senza_famiglia += 1;
+    if (a.missing.includes('accordi')) summary.senza_accordi += 1;
+    if (a.noteCount === 0) summary.senza_note += 1;
+    if (a.missing.includes('note_insufficienti')) summary.note_insufficienti += 1;
+    if (a.missing.includes('livelli_note_insufficienti')) summary.livelli_insufficienti += 1;
+    if (a.noteState === 'vuota') summary.note_vuote += 1;
+    if (a.noteState === 'lineare') summary.note_lineari += 1;
+    if (a.noteState === 'parziale') summary.note_parziali += 1;
+    if (a.noteState === 'completa') summary.note_complete += 1;
+    summary[`classe_${a.noteClass}` as 'classe_A' | 'classe_B' | 'classe_C' | 'classe_D'] += 1;
   }
-  return s;
+  return summary;
 }
