@@ -1,5 +1,5 @@
 import { assessPerfumeSheet, type PerfumeSheetInput } from '@/lib/catalogo-qualita';
-import { classifySourceClass, officialHostForBrand } from '@/lib/source-policy';
+import { classifySourceUrl, officialHostForBrand } from '@/lib/source-policy';
 
 // Intervento giornaliero di integrazione brand: v1 sicura e non distruttiva.
 // Seleziona schede incomplete, prepara staging con provenienza e si ferma
@@ -76,7 +76,7 @@ export type BrandStagingRecord = {
 // Gate di staging: fonte ufficiale/brand, note non vuote e scheda completa.
 // Qualsiasi esito diverso resta in revisione, mai promosso nel DB.
 export function validateBrandStaging(record: BrandStagingRecord) {
-  const source = classifySourceClass(record.source_url);
+  const source = classifySourceUrl(record.source_url);
   const officialHost = officialHostForBrand(record.brand);
   const assessment = assessPerfumeSheet({ ...record.sheet, brand: record.brand, name: record.name });
   const reasons: string[] = [];
