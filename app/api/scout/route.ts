@@ -265,7 +265,7 @@ export async function POST(req: Request) {
         url_foto_vetrina: null,
       };
     });
-    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: proposals.length < 3 ? 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.' : null, qualita: { candidati: (rows || []).length, eleggibili: candidates.length, esclusi_scheda_incompleta: (rows || []).filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }
