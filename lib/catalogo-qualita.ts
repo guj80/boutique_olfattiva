@@ -10,7 +10,6 @@ export type PerfumeSheetInput = {
   middle_notes?: string | string[] | null; note_cuore?: string | string[] | null;
   base_notes?: string | string[] | null; note_fondo?: string | string[] | null;
   note_olfattive?: string | string[] | null; descrizione?: string | null;
-  [key: string]: unknown;
 };
 export type SheetAssessment = {
   eligible: boolean; missing: string[]; noteCount: number; layerCount: number;
