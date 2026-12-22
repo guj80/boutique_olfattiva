@@ -3,7 +3,7 @@
 // Nessun profumo viene inventato: ogni risultato è una riga del catalogo e
 // ogni motivazione è calcolata dai dati (accordi e note in comune).
 import cooc from '@/public/data/note-cooccurrence.json';
-import { formatPerfumeNote } from '@/lib/dictionary';
+import { formatPerfumeNote } from '@/lib/dictionary'; import { isEligibleForSuggestion } from '@/lib/catalogo-qualita';
 
 export type SimiliMode = 'vicino' | 'sorprendimi';
 
