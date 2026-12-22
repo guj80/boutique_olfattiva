@@ -94,3 +94,10 @@ export function summarizeCatalogQuality(rows: PerfumeSheetInput[]) {
   }
   return summary;
 }
+
+export function isEligibleForSuggestion(p: PerfumeSheetInput): boolean {
+  return assessPerfumeSheet(p).eligible;
+}
+export function sheetQualityIssues(p: PerfumeSheetInput): string[] {
+  return assessPerfumeSheet(p).missing;
+}
