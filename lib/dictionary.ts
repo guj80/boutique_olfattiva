@@ -461,7 +461,7 @@ export function suggestNotes(prefix: string, limit = 7): string[] {
     const enNorm = normalizeTerm(en); const label = it.trim();
     if (startsWith.includes(label) || contains.includes(label)) continue;
     if (enNorm.startsWith(q)) startsWith.push(label); else if (enNorm.includes(q)) contains.push(label);  }
-  return [...startsWith, ...contains].slice(0, limit);
+  } return [...startsWith, ...contains].slice(0, limit);
 }
 
 /**
@@ -487,7 +487,7 @@ export function getNoteSearchVariants(rawQuery: string): string[] {
     ['muschiato', 'musky'], ['muschioso', 'mossy'], ['cipriato', 'powdery'],
     ['agrumato', 'citrusy'], ['legnoso', 'woody'], ['floreale', 'floral'],
     ['fruttato', 'fruity'], ['speziato', 'spicy'], ['ambrato', 'ambery'],
-    ['cuoiato', 'leathery'], ['salino', 'salty'], ['acquatico', 'aquatic'],
+    ['cuoiato', 'leathery'], ['salino', 'salty'], ['sangue', 'blood', 'blood accord', 'metallic blood'], ['neve', 'snow', 'snow accord', 'fresh snow'], ['acquatico', 'aquatic'],
   ];
   const GENERIC = new Set(['assoluta','absolute','legno','wood','note','notes','fiore','fiori','flower','flowers','acqua','water','olio','oil','resina','resin','semi','seed','seeds','foglia','foglie','leaf','leaves','bacca','bacche','berry','berries','radice','root','scorza','zest','peel','corteccia','bark','gemme','bud','buds','chiodi','fava','bean','latte','milk','cera','wax','burro','butter','polvere','powder','terra','earth','di','del','della','dello','dei','delle','e','the','and']);  const entries = Object.entries(TECHNICAL_NOTES_DICTIONARY).map(([en, it]) => ({
     en: normalizeTerm(en), itFull: normalizeTerm(it),
