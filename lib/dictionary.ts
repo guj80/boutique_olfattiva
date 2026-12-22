@@ -461,7 +461,7 @@ export function suggestNotes(prefix: string, limit = 7): string[] {
     const enNorm = normalizeTerm(en); const label = it.trim();
     if (startsWith.includes(label) || contains.includes(label)) continue;
     if (enNorm.startsWith(q)) startsWith.push(label); else if (enNorm.includes(q)) contains.push(label);  }
-  } return [...startsWith, ...contains].slice(0, limit);
+  return [...startsWith, ...contains].slice(0, limit);
 }
 
 /**
