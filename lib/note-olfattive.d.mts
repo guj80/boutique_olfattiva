@@ -1,0 +1,10 @@
+export type StatoNote='vuota'|'lineare'|'parziale'|'completa';
+export type ClasseFonte='A'|'B'|'C'|'D';
+export interface NoteClassificate{stato:StatoNote;classe:ClasseFonte;testa:string[];cuore:string[];fondo:string[];lineari:string[];livelli:number;non_dichiarate:boolean}
+export function splitNote(v:unknown):string[];
+export function parseNoteImport(t:string):{testa:string[];cuore:string[];fondo:string[];lineari:string[];descrizione:string};
+export function classificaNote(i?:Record<string,unknown>):NoteClassificate;
+export function riepilogoNote(rows?:Record<string,unknown>[]):Record<string,number>;
+export function campioneStratificato<T>(rows?:T[],n?:number):T[];
+export function pianoBackfill(a?:Record<string,unknown>,c?:Record<string,unknown>):Record<string,unknown>;
+export const CASI_GOLDEN:Record<string,string>[];
