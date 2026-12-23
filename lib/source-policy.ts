@@ -18,18 +18,27 @@ const OFFICIAL: Record<string,string> = {
   'chanel.com':'Chanel','hermes.com':'Hermes','maisoncrivelli.com':'Maison Crivelli',
   'marcoccia.com':'Marcoccia','streetorigins.com':'Street Origins',
 };
-const RETAILERS = ['sephora.','douglas.','pinalli.','luckyscent.com','jovoyparis.com','noseparis.com','bloomperfume.co.uk','mazzolari.com','olfattorio.com','profumix.com','50-ml.com','ausliebezumduft.de','essenza-nobile.de','firstinfragrance.com'];
-const BLOCKED = ['fragrantica.','parfumo.','basenotes.','wikipedia.','youtube.','instagram.','facebook.','tiktok.','reddit.','amazon.','ebay.','notino.','massoedition.','ginembassy.'];
+// Match host esatto o sottodominio vero, mai sottostringa:
+// sephora.evil.com non e' un rivenditore, fragrantica.evil.com non passa.
+const RETAILERS = ['sephora.it','sephora.fr','sephora.com','sephora.de','sephora.es','douglas.it','douglas.de','douglas.fr','pinalli.it','luckyscent.com','jovoyparis.com','noseparis.com','bloomperfume.co.uk','mazzolari.com','olfattorio.com','profumix.com','50-ml.com','ausliebezumduft.de','essenza-nobile.de','firstinfragrance.com'];
+const BLOCKED = ['amazon.it','amazon.com','amazon.de','amazon.fr','amazon.es','amazon.co.uk','ebay.it','ebay.com','ebay.de','ebay.fr','ebay.es','ebay.co.uk','notino.it','notino.com','notino.de','notino.fr','notino.es','fragrantica.com','parfumo.com','basenotes.net','basenotes.com','wikipedia.org','youtube.com','instagram.com','facebook.com','tiktok.com','reddit.com','massoedition.com','ginembassy.com'];
+const KNOWN_LABELS = new Set(['parfumo','fragrantica','basenotes','wikipedia','sephora','douglas','pinalli','notino','amazon','ebay','luckyscent']);
+function hostMatches(host:string,domain:string){return host===domain||host.endsWith('.'+domain);}
+function isBlockedHost(host:string){
+  if(BLOCKED.some(d=>hostMatches(host,d))) return true;
+  // Nome noto come sottodominio di altro dominio: sospetto, non ammesso.
+  return host.split('.').slice(0,-2).some(label=>KNOWN_LABELS.has(label));
+}
 const NOISE = new Set(['it','en','fr','de','es','shop','store','product','products','prodotto','prodotti','fragrance','fragrances','perfume','perfumes','parfum','profumo','profumi','collection','collezione','eau','de','parfum','toilette','extrait','edp','edt','ml','html']);
 export interface LinkIdentity { ok:boolean; sourceType:'casa'|'rivenditore'|null; brand:string|null; nome:string|null; concentrazione:string|null; host:string; reason:string; }
 function title(s:string){return s.split(' ').filter(Boolean).map(w=>w.length<=3?w.toUpperCase():w[0].toUpperCase()+w.slice(1)).join(' ');}
 export function parseAllowedLink(raw:string):LinkIdentity{
   let u:URL; try{u=new URL(raw.trim());}catch{return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host:'',reason:'Link non valido.'};}
   const host=u.hostname.toLowerCase().replace(/^www\./,'');
-  if(u.protocol!=='https:'&&u.protocol!=='http:') return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non valido.'};
-  if(BLOCKED.some(x=>host.includes(x))) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Fonte non ammessa: usa casa, rivenditore autorizzato o ricerca a mano.'};
+  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non valido: serve https senza credenziali ne porta non standard.'};
+  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Fonte non ammessa: usa casa, rivenditore autorizzato o ricerca a mano.'};
   const official=Object.entries(OFFICIAL).find(([d])=>host===d||host.endsWith('.'+d));
-  const retailer=RETAILERS.some(x=>host.includes(x));
+  const retailer=RETAILERS.some(d=>hostMatches(host,d));
   if(!official&&!retailer) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Dominio non riconosciuto come casa o rivenditore ammesso: usa ricerca a mano.'};
   const segments=u.pathname.split('/').filter(Boolean).map(seg=>{try{return decodeURIComponent(seg)}catch{return seg}})
     .map(seg=>seg.replace(/\.html?$/i,'').replace(/[-_+]/g,' ').replace(/\b\d{2,4}\s*ml\b/gi,' ').replace(/\s+/g,' ').trim())
@@ -59,11 +68,11 @@ export interface SourceClass { ok:boolean; sourceType:'casa'|'rivenditore'|null;
 export function classifySourceUrl(raw:string):SourceClass{
   let u:URL; try{u=new URL(raw.trim());}catch{return{ok:false,sourceType:null,brand:null,host:'',reason:'Link non valido.'};}
   const host=u.hostname.toLowerCase().replace(/^www\./,'');
-  if(u.protocol!=='https:'&&u.protocol!=='http:') return{ok:false,sourceType:null,brand:null,host,reason:'Link non valido.'};
-  if(BLOCKED.some(x=>host.includes(x))) return{ok:false,sourceType:null,brand:null,host,reason:'Fonte non ammessa: usa casa o rivenditore autorizzato.'};
+  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,host,reason:'Link non valido: serve https senza credenziali ne porta non standard.'};
+  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,host,reason:'Fonte non ammessa: usa casa o rivenditore autorizzato.'};
   const official=Object.entries(OFFICIAL).find(([d])=>host===d||host.endsWith('.'+d));
   if(official) return{ok:true,sourceType:'casa',brand:official[1],host,reason:'Fonte casa.'};
-  if(RETAILERS.some(x=>host.includes(x))) return{ok:true,sourceType:'rivenditore',brand:null,host,reason:'Fonte rivenditore autorizzato.'};
+  if(RETAILERS.some(d=>hostMatches(host,d))) return{ok:true,sourceType:'rivenditore',brand:null,host,reason:'Fonte rivenditore autorizzato.'};
   return{ok:false,sourceType:null,brand:null,host,reason:'Dominio non riconosciuto come casa o rivenditore ammesso.'};
 }
 function foldBrand(s:string){return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}

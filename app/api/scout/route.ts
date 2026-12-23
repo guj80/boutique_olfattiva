@@ -5,7 +5,9 @@ import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/families';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
 import { assessPerfumeSheet } from '@/lib/catalogo-qualita';
-import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact, familyDominance, expertShortlist, dataQualityFlags } from '@/lib/trittico-exatto.mjs';
+import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact, familyDominance, expertShortlist, dataQualityFlags, selectContrastTrio } from '@/lib/trittico-exatto.mjs';
+import { schedaProvenance, isQuarantined } from '@/lib/provenienza.mjs';
+import { officialHostForBrand } from '@/lib/source-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -164,6 +166,9 @@ export async function POST(req: Request) {
         famiglia_olfattiva: resolvedFamily ?? assessCompleteExact(r).families[0] ?? null,
         naso: r.naso || null, note_testa: r.note_testa || null, note_cuore: r.note_cuore || null, note_fondo: r.note_fondo || null,
         categoria: 'Ultra-Nicchia' as ScoutCategory, fonte: 'ultranicchia' as const,
+        anno: null,
+        provenienza: schedaProvenance(r, { officialHost: officialHostForBrand(r.brand) }),
+        contrasto: null,
         motivo: motivoPiramide(r.nome, r.note_testa || null, r.note_cuore || null, r.note_fondo || null),
         url_foto_vetrina: r.immagine_url || null,
       }));
@@ -248,33 +253,44 @@ export async function POST(req: Request) {
 
     const byCategory: Record<string, any[]> = { Designer: [], Nicchia: [], Artistico: [] };
     for (const row of candidates) byCategory[classifyBrand(row.brand)].push(row);
-    const picked: Array<{ row: any; category: ScoutCategory }> = [];
-    const used = new Set<string>();
-    for (const cat of ['Designer', 'Nicchia', 'Artistico'] as const) {
-      // Esperto: solo fascia alta del tier migliore (dominante > forte >
-      // presente); in Nicchia le maison da lista battono l'esclusione.
+    // A parita' di dominanza vince il contrasto dichiarato (piramide,
+    // epoca, naso): una scheda per categoria dalla fascia alta del tier
+    // migliore, combinazione a massimo contrasto. In Nicchia le maison da
+    // lista battono l'esclusione, salvo che siano tutte in quarantena o
+    // con bandiere gravi: allora si allarga e la categoria resta onesta.
+    const groups = (['Designer', 'Nicchia', 'Artistico'] as const).map((cat) => {
       let pool = byCategory[cat];
-      if (cat === 'Nicchia') { const listed = pool.filter((r: any) => categorySource(r.brand) === 'lista'); if (listed.length) pool = listed; }
-      const shortlist = resolvedFamily ? expertShortlist(pool, resolvedFamily, 10).map((x: any) => x.row) : pool.slice(0, 60);
-      const chosen = shuffle(shortlist).find(
-        (r: any) => !used.has(makeScoutPairKey(r.brand, r.name))
-      );
-      if (chosen) {
-        used.add(makeScoutPairKey(chosen.brand, chosen.name));
-        picked.push({ row: chosen, category: cat });
+      if (cat === 'Nicchia' && resolvedFamily) {
+        const listed = pool.filter((r: any) => categorySource(r.brand) === 'lista');
+        if (listed.length && expertShortlist(listed, resolvedFamily, 10).length) pool = listed;
+      }
+      return { categoria: cat, rows: pool };
+    });
+    const picked: Array<{ row: any; category: ScoutCategory; contrasto?: { score: number | null; motivi: string[] } | null }> = [];
+    const used = new Set<string>();
+    if (resolvedFamily) {
+      const trio = selectContrastTrio(groups, resolvedFamily, { seed: Math.floor(Math.random() * 2147483647) });
+      for (const pick of trio.picks) {
+        used.add(makeScoutPairKey(pick.row.brand, pick.row.name));
+        picked.push({ row: pick.row, category: pick.categoria as ScoutCategory, contrasto: pick.contrasto });
       }
     }
     if (picked.length < 3) {
-      for (const row of shuffle(candidates.slice(0, 100))) {
+      // Ripiego dichiarato, mai silenzioso sui criteri: solo schede gia'
+      // eleggibili esatte, fuori quarantena e senza bandiere gravi.
+      const severe = new Set(['note_eccessive_possibile_scraping', 'nota_ripetuta_tre_livelli']);
+      const fillers = shuffle(candidates.filter((row: any) => !isQuarantined(row)
+        && !dataQualityFlags(row).some((flag: string) => severe.has(flag))));
+      for (const row of fillers) {
         if (picked.length >= 3) break;
         const pair = makeScoutPairKey(row.brand, row.name);
         if (used.has(pair)) continue;
         used.add(pair);
-        picked.push({ row, category: classifyBrand(row.brand) });
+        picked.push({ row, category: classifyBrand(row.brand), contrasto: null });
       }
     }
 
-    const proposals: ScoutProposal[] = picked.map(({ row, category }) => {
+    const proposals: ScoutProposal[] = picked.map(({ row, category, contrasto }) => {
       const testa = formatPerfumeNote(row.top_notes) || null;
       const cuore = formatPerfumeNote(row.middle_notes) || null;
       const fondo = formatPerfumeNote(row.base_notes) || null;
@@ -294,6 +310,9 @@ export async function POST(req: Request) {
         evidenza_famiglia: fam ? familyDominance(row, fam).evidence : null,
         categoria_fonte: categorySource(row.brand),
         qualita_dati: dataQualityFlags(row),
+        anno: row.release_year || null,
+        provenienza: schedaProvenance(row, { officialHost: officialHostForBrand(row.brand) }),
+        contrasto: contrasto ?? null,
         motivo: fam ? `${fam} ${familyDominance(row, fam).tier}: ${familyDominance(row, fam).evidence}. ${motivoPiramide(row.name, testa, cuore, fondo)}` : motivoPiramide(row.name, testa, cuore, fondo),
         url_foto_vetrina: null,
       };

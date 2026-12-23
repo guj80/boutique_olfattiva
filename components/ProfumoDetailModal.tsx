@@ -29,6 +29,8 @@ import { processBottleImage, uploadProcessedBottle } from '@/lib/bottle-pipeline
 import { PerfumeChord } from './PerfumeChord';
 import { SourceLinks } from './SourceLinks';
 import { classifyPastedUrl, pickStoredUrls, StoredSourceUrls } from '@/lib/source-links';
+import { schedaProvenance } from '@/lib/provenienza.mjs';
+import { officialHostForBrand } from '@/lib/source-policy';
 
 interface ProfumoDetailModalProps {
   profumo: Profumo | null;
@@ -892,6 +894,21 @@ export function ProfumoDetailModal({
                       Note non ancora registrate. Usa Modifica per completare la scheda.
                     </p>
                   )}
+
+                  {(() => {
+                    const stored = profumo as unknown as StoredSourceUrls;
+                    const provenienza = schedaProvenance(
+                      { ...profumo, fonte_url: stored.url_sito_ufficiale || stored.url_parfumo || stored.url_fragrantica || null },
+                      { officialHost: officialHostForBrand(profumo.brand) },
+                    );
+                    return (
+                      <p className="border-t border-white/5 pt-2.5 text-[11px] leading-relaxed text-[#B8A9C9]">
+                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Provenienza </span>
+                        {provenienza.etichetta}
+                        {provenienza.quarantena ? ` · In quarantena: ${provenienza.quarantena.motivo}.` : ''}
+                      </p>
+                    );
+                  })()}
 
                   <SourceLinks
                     brand={profumo.brand}

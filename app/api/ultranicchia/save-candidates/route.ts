@@ -5,11 +5,29 @@ import { randomUUID } from 'crypto';
 import { foldPerfumeText, canonicalConcentration } from '@/lib/perfume-resolver';
 import { classifyCandidate } from '@/lib/potenziamenti.mjs';
 import { classifySourceUrl, officialHostForBrand } from '@/lib/source-policy';
+import { valutaFonteImport, isQuarantined } from '@/lib/provenienza.mjs';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const notesText = (v: unknown) => Array.isArray(v) ? v.map(text).filter(Boolean).join(', ') : text(v);
 function officialHttps(v: unknown): string | null { try { const u = new URL(text(v)); return u.protocol === 'https:' ? u.toString() : null; } catch { return null; } }
+
+// Dedupe brand+nome+concentrazione: EDT ed EDP noti sono schede distinte;
+// concentrazione sconosciuta non prova distinzione e blocca.
+function dedupeKeys(nome: string, concentrazione: unknown) {
+  const nameKey = foldPerfumeText(nome);
+  const conc = foldPerfumeText(canonicalConcentration(concentrazione));
+  return { nameKey, conc, key: `${nameKey}|${conc}` };
+}
+function isDuplicate(seen: Set<string>, seenNames: Set<string>, nome: string, concentrazione: unknown) {
+  const { nameKey, conc, key } = dedupeKeys(nome, concentrazione);
+  return seen.has(key) || (!conc && seenNames.has(nameKey)) || (Boolean(conc) && seen.has(`${nameKey}|`));
+}
+function remember(seen: Set<string>, seenNames: Set<string>, nome: string, concentrazione: unknown) {
+  const { nameKey, key } = dedupeKeys(nome, concentrazione);
+  seen.add(key); seenNames.add(nameKey);
+}
+
 export async function POST(req: Request) {
   try {
     const auth = await requireUser(req);
@@ -20,23 +38,55 @@ export async function POST(req: Request) {
     const supabaseAdmin = supabaseAdminClient();
     const brandPattern = cleanBrand.replace(/[%_\\]/g, '\\$&');
     const [existingStaging, existingGlobal, existingCatalog] = await Promise.all([
-      supabaseAdmin.from('profumi_staging').select('nome').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']),
-      supabaseAdmin.from('ultranicchia_import').select('name').ilike('brand', brandPattern),
-      supabaseAdmin.from('perfumes').select('name,top_notes,middle_notes,base_notes').ilike('brand', brandPattern),
+      supabaseAdmin.from('profumi_staging').select('nome,concentrazione').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']),
+      supabaseAdmin.from('ultranicchia_import').select('nome,concentrazione').ilike('brand', brandPattern),
+      supabaseAdmin.from('perfumes').select('name,concentration,top_notes,middle_notes,base_notes').ilike('brand', brandPattern),
     ]);
-    const existingNames = new Set<string>();
-    for (const r of existingStaging.data || []) existingNames.add(foldPerfumeText(r.nome || ''));
-    for (const r of existingGlobal.data || []) existingNames.add(foldPerfumeText(r.name || ''));
-    const catalogComplete = new Set<string>();
-    for (const r of existingCatalog.data || []) if (text(r.top_notes) || text(r.middle_notes) || text(r.base_notes)) catalogComplete.add(foldPerfumeText(r.name || ''));
+    // Sconosciuto non e' assente: se la verifica duplicati fallisce, zero
+    // scritture. Mai fail-open verso duplicati in staging.
+    const queryError = existingStaging.error || existingGlobal.error || existingCatalog.error;
+    if (queryError) {
+      return NextResponse.json({ error: 'Verifica duplicati non riuscita: nessuna scrittura in staging.', dettaglio: queryError.message }, { status: 503 });
+    }
+    const seen = new Set<string>(); const seenNames = new Set<string>();
+    for (const r of existingStaging.data || []) remember(seen, seenNames, r.nome || '', r.concentrazione);
+    for (const r of existingGlobal.data || []) remember(seen, seenNames, r.nome || '', r.concentrazione);
+    const catalogSeen = new Set<string>(); const catalogNames = new Set<string>();
+    for (const r of existingCatalog.data || []) {
+      if (text(r.top_notes) || text(r.middle_notes) || text(r.base_notes)) remember(catalogSeen, catalogNames, r.name || '', r.concentration);
+    }
+    // perfumes_id dichiarato deve corrispondere a brand/nome catalogo:
+    // un id di altro profumo non entra, sconosciuto non e' assente.
+    const declaredIds = Array.from(new Set(candidates
+      .map((c: any) => (Number.isInteger(c?.perfumes_id) && c.perfumes_id > 0 ? c.perfumes_id : null))
+      .filter((id: number | null): id is number => id !== null)));
+    const catalogById = new Map<number, any>();
+    if (declaredIds.length) {
+      const { data, error } = await supabaseAdmin.from('perfumes').select('id,brand,name').in('id', declaredIds);
+      if (error) return NextResponse.json({ error: 'Verifica perfumes_id non riuscita: nessuna scrittura in staging.', dettaglio: error.message }, { status: 503 });
+      for (const r of data || []) catalogById.set(Number(r.id), r);
+    }
     const stagingId = randomUUID();
     const rows: any[] = [];
     const skipped: { nome: string; motivo: string }[] = [];
+    const seenPerfumesIds = new Set<number>();
     for (const c of candidates) {
       const nome = text(c?.nome || c?.name);
       if (!nome) { skipped.push({ nome: '(senza nome)', motivo: 'nome mancante' }); continue; }
-      const key = foldPerfumeText(nome);
-      if (existingNames.has(key) || catalogComplete.has(key)) { skipped.push({ nome, motivo: 'duplicato staging/catalogo completo' }); continue; }
+      if (isQuarantined({ brand: cleanBrand, nome })) { skipped.push({ nome, motivo: 'scheda in quarantena: nessuna correzione inventata' }); continue; }
+      const concentrazione = canonicalConcentration(c?.concentrazione || c?.concentration || null) || null;
+      if (isDuplicate(seen, seenNames, nome, concentrazione) || isDuplicate(catalogSeen, catalogNames, nome, concentrazione)) {
+        skipped.push({ nome, motivo: 'duplicato staging/catalogo completo' }); continue;
+      }
+      const perfumesId = Number.isInteger(c?.perfumes_id) && c.perfumes_id > 0 ? c.perfumes_id : null;
+      if (perfumesId !== null && seenPerfumesIds.has(perfumesId)) { skipped.push({ nome, motivo: `perfumes_id duplicato nel batch: ${perfumesId}` }); continue; }
+      if (perfumesId !== null) {
+        const catalogRow = catalogById.get(perfumesId);
+        if (!catalogRow || foldPerfumeText(catalogRow.brand || '') !== foldPerfumeText(cleanBrand)
+          || foldPerfumeText(catalogRow.name || '') !== foldPerfumeText(nome)) {
+          skipped.push({ nome, motivo: `perfumes_id ${perfumesId} non corrisponde a brand/nome catalogo` }); continue;
+        }
+      }
       const fonteUrl = officialHttps(c?.fonte_url || c?.fonteUrl || c?.source_url);
       if (!fonteUrl) { skipped.push({ nome, motivo: 'fonte_url https ufficiale mancante' }); continue; }
       const noteTesta = notesText(c?.note_testa || c?.top_notes);
@@ -46,34 +96,43 @@ export async function POST(req: Request) {
       if (!noteTesta && !noteCuore && !noteFondo && !noteGeneriche) { skipped.push({ nome, motivo: 'note vuote: non inventare' }); continue; }
       // Gate provenance: solo A (piramide dichiarata) o B (note senza livelli)
       // entrano in staging needs_review; C (solo descrizione) e D (non dichiarate)
-      // restano report, mai staging. Dominio ufficiale verificato se dichiarato.
+      // restano report, mai staging.
       const classe = classifyCandidate({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche, descrizione: text(c?.descrizione) });
       if (classe === 'C' || classe === 'D') { skipped.push({ nome, motivo: `classe ${classe}: note non dichiarate come piramide/note, non staging` }); continue; }
       // Dominio: l'host ufficiale noto lo decide il server (source-policy),
-      // non il client. Aggregatori bloccati sempre, anche se il client li
-      // dichiara "ufficiali". officialHost del client vale solo per maison
-      // fuori allowlist, con sintassi hostname, e resta dichiarato non
-      // verificato in provenance: la riga è needs_review, mai promozione.
-      const host = new URL(fonteUrl).hostname.toLowerCase();
-      const source = classifySourceUrl(fonteUrl);
-      if (!source.ok && source.reason.startsWith('Fonte non ammessa')) { skipped.push({ nome, motivo: `fonte aggregatore non ammessa: ${host}` }); continue; }
+      // non il client. Aggregatori e rivenditori mai fonte di piramide.
+      // Maison fuori allowlist: officialHost dichiarato obbligatorio e
+      // corrispondente, riga needs_review non promuovibile finche' una
+      // revisione umana non conferma dominio e URL finale (redirect).
       const serverHost = officialHostForBrand(cleanBrand);
-      const clientHost = text(officialHost).toLowerCase().replace(/^www\./, '');
-      if (clientHost && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clientHost)) { skipped.push({ nome, motivo: 'officialHost non valido' }); continue; }
-      const atteso = serverHost || clientHost;
-      if (atteso && !(host === atteso || host.endsWith('.' + atteso) || host === 'www.' + atteso)) { skipped.push({ nome, motivo: `dominio non ufficiale: ${host} (atteso ${atteso})` }); continue; }
-      if (source.sourceType === 'casa' && source.brand && source.brand.toLowerCase() !== cleanBrand.toLowerCase()) { skipped.push({ nome, motivo: `fonte di altra maison: ${source.brand}` }); continue; }
-      const hostVerificato = Boolean(serverHost);
-      existingNames.add(key);
+      const gate = valutaFonteImport({ fonteUrl, officialHostServer: serverHost, officialHostClient: text(officialHost) || null });
+      if (!gate.ok) { skipped.push({ nome, motivo: gate.motivo }); continue; }
+      const source = classifySourceUrl(fonteUrl);
+      if (source.sourceType === 'casa' && source.brand && source.brand.toLowerCase() !== cleanBrand.toLowerCase()) {
+        skipped.push({ nome, motivo: `fonte di altra maison: ${source.brand}` }); continue;
+      }
+      remember(seen, seenNames, nome, concentrazione);
+      if (perfumesId !== null) seenPerfumesIds.add(perfumesId);
       const ora = new Date().toISOString();
       const tipoLivello = classe === 'A' ? 'piramide_ufficiale_dichiarata' : 'piramide_parziale_dichiarata';
       const provenance = [['note_testa', noteTesta, tipoLivello], ['note_cuore', noteCuore, tipoLivello], ['note_fondo', noteFondo, tipoLivello], ['note_olfattive', noteGeneriche, 'note_dichiarate_senza_livelli']]
         .filter(([, v]) => v).map(([campo, v, tipo]) => ({ campo, valori: String(v).split(',').map((x) => x.trim()).filter(Boolean), url: fonteUrl, tipo, rilevata_il: ora }));
       // fonte_dettagli lo costruisce il server: quello del client non entra
       // (provenance/classe/perfumes_id non sono autodichiarabili).
-      const perfumesId = Number.isInteger(c?.perfumes_id) && c.perfumes_id > 0 ? c.perfumes_id : null;
-      const dettagli = [{ url: fonteUrl, tipo: 'fonte_ufficiale_da_revisionare', rilevata_il: ora, classe, perfumes_id: perfumesId, host_ufficiale_verificato_server: hostVerificato, provenance }];
-      rows.push({ batch_id: stagingId, brand_input: cleanBrand, brand_canonico: cleanBrand, nome, concentrazione: canonicalConcentration(c?.concentrazione || c?.concentration || null), note_testa: noteTesta || noteGeneriche || null, note_cuore: noteCuore || null, note_fondo: noteFondo || null, fonte_dettagli: dettagli, stato: 'needs_review' });
+      const dettagli = [{
+        url: fonteUrl, tipo: 'fonte_ufficiale_da_revisionare', rilevata_il: ora, classe,
+        perfumes_id: perfumesId, host_ufficiale_verificato_server: gate.host_ufficiale_verificato_server,
+        fonte_tipo: gate.fonte.tipo, redirect_non_verificato: gate.redirect_non_verificato,
+        promuovibile: false, provenance,
+      }];
+      rows.push({
+        batch_id: stagingId, brand_input: cleanBrand, brand_canonico: cleanBrand, nome,
+        concentrazione,
+        // B lineare: note senza livelli mai travestite da testa; restano in
+        // provenance come note_olfattive.
+        note_testa: noteTesta || null, note_cuore: noteCuore || null, note_fondo: noteFondo || null,
+        fonte_dettagli: dettagli, stato: 'needs_review',
+      });
     }
     if (!rows.length) return NextResponse.json({ stagingId: null, salvati: 0, skipped }, { status: 422 });
     const { error } = await supabaseAdmin.from('profumi_staging').insert(rows);

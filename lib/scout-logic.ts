@@ -1,5 +1,6 @@
 import { apiFetch } from '@/lib/api-fetch';
 import { isEligibleForSuggestion } from '@/lib/catalogo-qualita';
+import type { SchedaProvenance } from '@/lib/provenienza.mjs';
 
 export type ScoutMode = 'trittico' | 'ultranicchia';
 export type ScoutCategory = 'Designer' | 'Nicchia' | 'Artistico' | 'Ultra-Nicchia';
@@ -30,6 +31,9 @@ export interface ScoutProposal {
   evidenza_famiglia?: string | null;
   categoria_fonte?: 'lista' | 'esclusione';
   qualita_dati?: string[];
+  anno?: number | null;
+  provenienza?: SchedaProvenance;
+  contrasto?: { score: number | null; motivi: string[] } | null;
   url_foto_vetrina: string | null;
 }
 
