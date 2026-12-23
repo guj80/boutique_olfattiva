@@ -39,7 +39,7 @@ export function statoNote(p: PerfumeSheetInput) {
 export function assessPerfumeSheet(p: PerfumeSheetInput): SheetAssessment {
   const layers = perfumeNoteLayers(p);
   const layerCount = [layers.testa, layers.cuore, layers.fondo].filter((x) => x.length > 0).length;
-  const distinct = new Set([...layers.testa, ...layers.cuore, ...layers.fondo, ...layers.lineari].map((x) => x.toLowerCase()));
+  const distinct = new Set([...layers.testa, ...layers.cuore, ...layers.fondo].map((x) => x.toLowerCase()));
   const noteCount = distinct.size;
   const accordCount = parseSheetList(p.main_accords ?? p.accordi).length;
   const hasFamily = Boolean(String(p.family ?? p.famiglia ?? '').trim()) || accordCount > 0;
@@ -47,10 +47,10 @@ export function assessPerfumeSheet(p: PerfumeSheetInput): SheetAssessment {
   const missing: string[] = [];
   if (!String(p.brand ?? p.marca ?? '').trim()) missing.push('brand');
   if (!String(p.name ?? p.nome ?? '').trim()) missing.push('nome');
-  if (!String(p.family ?? p.famiglia ?? '').trim()) missing.push('famiglia');
+  if (!hasFamily) missing.push('famiglia');
   if (accordCount === 0) missing.push('accordi');
-  if (noteCount < 2) missing.push('note_insufficienti');
-  if (layerCount < 2 && layers.lineari.length < 2) missing.push('livelli_note_insufficienti');
+  if (noteCount < 3) missing.push('note_insufficienti');
+  if (layerCount < 2) missing.push('livelli_note_insufficienti');
   return { eligible: missing.length === 0, missing, noteCount, layerCount, noteLayers: layerCount,
     accordCount, hasFamily, noteState: c.stato, noteClass: c.classe };
 }

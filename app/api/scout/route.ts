@@ -2,8 +2,10 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireUser , supabaseUserClient} from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
-import { extractCanonicalFamilies, normalizeFamily, PURE_FAMILIES } from '@/lib/families';
-import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic'; import { assessPerfumeSheet, isEligibleForSuggestion } from '@/lib/catalogo-qualita';
+import { PURE_FAMILIES } from '@/lib/families';
+import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
+import { assessPerfumeSheet } from '@/lib/catalogo-qualita';
+import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact } from '@/lib/trittico-exatto.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,20 +33,6 @@ const ARTISTIC_BRANDS = new Set([
   'slumberhouse', 'filippo sorcinelli', 'orto parisi', 'nasomatto',
   'francesca bianchi', 'meo fusciuni', 'bogue', 'baruti',
 ]);
-const FAMILY_TO_ACCORDS: Record<string, string[]> = {
-  Agrumata: ['citrus'],
-  Aromatica: ['aromatic', 'herbal', 'lavender', 'fougere'],
-  Marina: ['marine', 'aquatic', 'ozonic', 'salty'],
-  Floreale: ['floral', 'white floral', 'rose', 'iris', 'powdery'],
-  Fruttata: ['fruity', 'tropical', 'cherry', 'berry'],
-  Verde: ['green', 'earthy', 'mossy', 'chypre'],
-  Speziata: ['warm spicy', 'fresh spicy', 'spicy', 'cinnamon'],
-  Legnosa: ['woody', 'oud', 'sandalwood', 'cedar', 'patchouli'],
-  Ambrata: ['amber', 'balsamic', 'resinous', 'incense'],
-  Gourmand: ['sweet', 'vanilla', 'caramel', 'chocolate', 'honey', 'coffee'],
-  Cuoiata: ['leather', 'animalic', 'tobacco'],
-  Muschiata: ['musky', 'soapy', 'clean'],
-};
 
 function brandKey(brand?: string | null): string {
   return (brand || '')
@@ -87,14 +75,6 @@ function noteGroups(rawNotes: string[]): string[][] {
     )
     .filter((g) => g.length > 0);
 }
-function matchesAll(haystack: string, groups: string[][]): boolean {
-  const lower = haystack.toLowerCase();
-  return groups.every((variants) => variants.some((v) => lower.includes(v)));
-}
-function matchesAny(haystack: string, groups: string[][]): boolean {
-  const lower = haystack.toLowerCase();
-  return groups.some((variants) => variants.some((v) => lower.includes(v)));
-}
 function motivoPiramide(nome: string, testa: string | null, cuore: string | null, fondo: string | null): string {
   const parts = [
     testa ? `testa ${testa}` : null,
@@ -104,6 +84,11 @@ function motivoPiramide(nome: string, testa: string | null, cuore: string | null
   return parts.length > 0 ? `${nome}: ${parts.join('; ')}.` : `${nome}: note non dichiarate nel catalogo.`;
 }
 
+function avvisoEsatto(count: number, family: string | null, includeNotes: string[], excludeNotes: string[]): string | null {
+  if (count >= 3) return null;
+  const criteri = [family ? `famiglia ${family}` : 'qualsiasi famiglia', includeNotes.length ? `includere ${includeNotes.join(', ')}` : null, excludeNotes.length ? `escludere ${excludeNotes.join(', ')}` : null].filter(Boolean).join('; ');
+  return `Schede complete verificate insufficienti per criteri esatti (${criteri}): trovate ${count}. Nessun profumo senza note, incompleto o fuori criterio aggiunto.`;
+}
 export async function POST(req: Request) {
   const auth = await requireUser(req);
   if (auth.error) return auth.error;
@@ -115,7 +100,7 @@ export async function POST(req: Request) {
     const includeNotes: string[] = Array.isArray(body.includeNotes) ? body.includeNotes : [];
     const excludeNotes: string[] = Array.isArray(body.excludeNotes) ? body.excludeNotes : [];
     const ownedKeys = new Set<string>(Array.isArray(body.ownedKeys) ? body.ownedKeys : []);
-    const excludedKeys = new Set<string>(Array.isArray(body.excludedKeys) ? body.excludedKeys : []);
+    const excludedKeys = new Set<string>([...(Array.isArray(body.excludedKeys) ? body.excludedKeys : []), ...(Array.isArray(body.excludeKeys) ? body.excludeKeys : [])]);
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -134,92 +119,51 @@ export async function POST(req: Request) {
     const excludeGroups = noteGroups(excludeNotes);
 
     if (mode === 'ultranicchia') {
-      let query = supabase
-        .from('ultranicchia_import')
-        .select('id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi')
-        .limit(400);
-      if (includeGroups.length > 0) {
-        query = query.or(
-          includeGroups[0]
-            .flatMap((v) => [`nome.ilike.%${v}%,famiglia_originale.ilike.%${v}%,note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`])
-            .join(',')
-        );
+      const rows: any[] = []; const valid: any[] = []; const pageSize = 400;
+      for (let page = 0; page < 20 && valid.length < 30; page += 1) {
+        let query = supabase.from('ultranicchia_import')
+          .select('id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi')
+          .order('id', { ascending: true }).range(page * pageSize, page * pageSize + pageSize - 1);
+        if (includeGroups.length > 0) query = query.or(includeGroups[0].flatMap((v) => [`note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`]).join(','));
+        const { data, error } = await query;
+        if (error) throw new Error(`Errore query ultranicchia: ${error.message}`);
+        const batch = data || []; rows.push(...batch);
+        valid.push(...selectExactCandidates(batch.map((r: any) => ({ ...r, name: r.nome, accordi: r.famiglia_tags })), { family: resolvedFamily ?? undefined, includeGroups, excludeGroups, ownedKeys, excludedKeys, pairKey: makeScoutPairKey }));
+        if (batch.length < pageSize) break;
       }
-      const { data: rows, error } = await query;
-      if (error) throw new Error(`Errore query ultranicchia: ${error.message}`);
-      const valid = (rows || []).filter((r: any) => {
-        if (!r?.brand || !r?.nome) return false; if (!isEligibleForSuggestion({ brand: r.brand, name: r.nome, famiglia: r.famiglia_originale, accordi: r.famiglia_tags, note_testa: r.note_testa, note_cuore: r.note_cuore, note_fondo: r.note_fondo })) return false;
-        const pair = makeScoutPairKey(r.brand, r.nome);
-        if (ownedKeys.has(pair) || excludedKeys.has(pair)) return false;
-        if (resolvedFamily) {
-          const rawFams = [r.famiglia_originale || '', ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : [])].filter(Boolean);
-          if (!extractCanonicalFamilies(rawFams).includes(resolvedFamily as any)) return false;
-        }
-        const blob = `${r.nome ?? ''} ${r.brand ?? ''} ${r.famiglia_originale ?? ''} ${(r.famiglia_tags ?? []).join(' ')} ${JSON.stringify(r.dati_completi ?? {})} ${r.note_testa || ''} ${r.note_cuore || ''} ${r.note_fondo || ''}`;
-        if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
-        if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
-        return true;
-      });
-      const proposals: ScoutProposal[] = shuffle(valid)
-        .slice(0, 3)
-        .map((r: any) => {
-          const famRaw = [r.famiglia_originale || '', ...(Array.isArray(r.famiglia_tags) ? r.famiglia_tags : [])]
-            .filter(Boolean)
-            .join(', ');
-          return {
-            brand: r.brand,
-            nome: r.nome,
-            concentrazione: r.concentrazione || null,
-            famiglia_olfattiva: resolvedFamily ?? normalizeFamily(famRaw),
-            naso: r.naso || null,
-            note_testa: r.note_testa || null,
-            note_cuore: r.note_cuore || null,
-            note_fondo: r.note_fondo || null,
-            categoria: 'Ultra-Nicchia' as ScoutCategory,
-            fonte: 'ultranicchia' as const,
-            motivo: motivoPiramide(r.nome, r.note_testa || null, r.note_cuore || null, r.note_fondo || null),
-            url_foto_vetrina: r.immagine_url || null,
-          };
-        });
-      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: proposals.length < 3 ? 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.' : null, qualita: { candidati: (rows || []).length, eleggibili: valid.length } });
+      const proposals: ScoutProposal[] = shuffle(valid).slice(0, 3).map((r: any) => ({
+        brand: r.brand, nome: r.nome, concentrazione: r.concentrazione || null,
+        famiglia_olfattiva: resolvedFamily ?? assessCompleteExact(r).families[0] ?? null,
+        naso: r.naso || null, note_testa: r.note_testa || null, note_cuore: r.note_cuore || null, note_fondo: r.note_fondo || null,
+        categoria: 'Ultra-Nicchia' as ScoutCategory, fonte: 'ultranicchia' as const,
+        motivo: motivoPiramide(r.nome, r.note_testa || null, r.note_cuore || null, r.note_fondo || null),
+        url_foto_vetrina: r.immagine_url || null,
+      }));
+      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes), qualita: { candidati: rows.length, eleggibili: valid.length } });
     }
 
-    let query = supabase
-      .from('perfumes')
-      .select('id, name, brand, release_year, concentration, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url')
-      .order('rating_count', { ascending: false, nullsFirst: false })
-      .limit(1000);
-    if (includeGroups.length > 0) {
-      query = query.or(
-        includeGroups[0]
-          .flatMap((v) => [`name.ilike.%${v}%,main_accords.ilike.%${v}%,top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`])
-          .join(',')
-      );
-    }
-    if (resolvedFamily && FAMILY_TO_ACCORDS[resolvedFamily]) {
-      query = query.or(FAMILY_TO_ACCORDS[resolvedFamily].map((a) => `main_accords.ilike.%${a}%`).join(','));
-    }
-    const { data: rows, error } = await query;
-    if (error) throw new Error(`Errore query catalogo: ${error.message}`);
-
-    const usable = (r: any) => {
-      if (!r?.brand || !r?.name) return false;
-      const pair = makeScoutPairKey(r.brand, r.name);
-      return !ownedKeys.has(pair) && !excludedKeys.has(pair) && isEligibleForSuggestion(r);
+    // Scansione paginata esaustiva: mai fermarsi alla prima pagina se una
+    // categoria manca, mai rilassare famiglia/note/completezza.
+    const rows: any[] = []; const candidates: any[] = []; const pageSize = 1000;
+    const categoryCounts = () => {
+      const counts: Record<string, number> = { Designer: 0, Nicchia: 0, Artistico: 0 };
+      for (const row of candidates) counts[classifyBrand(row.brand)] += 1;
+      return counts;
     };
-    let candidates = (rows || []).filter((r: any) => {
-      if (!usable(r)) return false;
-      const blob = `${r.name || ''} ${r.brand || ''} ${r.main_accords || ''} ${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
-      if (includeGroups.length > 0 && !matchesAll(blob, includeGroups)) return false;
-      if (excludeGroups.length > 0 && matchesAny(blob, excludeGroups)) return false;
-      return true;
-    });
-    if (candidates.length < 3 && includeGroups.length > 1) {
-      candidates = (rows || []).filter((r: any) => {
-        if (!usable(r)) return false;
-        const blob = `${r.name || ''} ${r.brand || ''} ${r.main_accords || ''} ${r.top_notes || ''} ${r.middle_notes || ''} ${r.base_notes || ''}`;
-        return matchesAny(blob, includeGroups) && !(excludeGroups.length > 0 && matchesAny(blob, excludeGroups));
-      });
+    for (let page = 0; page < 60; page += 1) {
+      let query = supabase.from('perfumes')
+        .select('id, name, brand, release_year, concentration, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url')
+        .order('rating_count', { ascending: false, nullsFirst: false }).order('id', { ascending: true })
+        .range(page * pageSize, page * pageSize + pageSize - 1);
+      if (includeGroups.length > 0) query = query.or(includeGroups[0].flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`]).join(','));
+      if (resolvedFamily && (FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily]) query = query.or((FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily].map((a: string) => `main_accords.ilike.%${a}%`).join(','));
+      const { data, error } = await query;
+      if (error) throw new Error(`Errore query catalogo: ${error.message}`);
+      const batch = data || []; rows.push(...batch);
+      candidates.push(...selectExactCandidates(batch, { family: resolvedFamily ?? undefined, includeGroups, excludeGroups, ownedKeys, excludedKeys, pairKey: makeScoutPairKey }));
+      const counts = categoryCounts();
+      if (candidates.length >= 90 && counts.Designer >= 10 && counts.Nicchia >= 10 && counts.Artistico >= 10) break;
+      if (batch.length < pageSize) break;
     }
 
     const byCategory: Record<string, any[]> = { Designer: [], Nicchia: [], Artistico: [] };
@@ -249,7 +193,7 @@ export async function POST(req: Request) {
       const testa = formatPerfumeNote(row.top_notes) || null;
       const cuore = formatPerfumeNote(row.middle_notes) || null;
       const fondo = formatPerfumeNote(row.base_notes) || null;
-      const fam = resolvedFamily ?? normalizeFamily(row.main_accords);
+      const fam = resolvedFamily ?? assessCompleteExact(row).families[0] ?? null;
       return {
         brand: row.brand,
         nome: row.name,
@@ -265,7 +209,7 @@ export async function POST(req: Request) {
         url_foto_vetrina: null,
       };
     });
-    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: proposals.length < 3 ? 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.' : null, qualita: { candidati: (rows || []).length, eleggibili: candidates.length, esclusi_scheda_incompleta: (rows || []).filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }
