@@ -1,15 +1,10 @@
 -- Trittico su catalogo ~59k: pool mirato lato DB, criteri esatti.
 -- Nessuna approssimazione famiglia: solo accordi che nominano la famiglia.
 -- Scheda completa: brand+nome+accordi, >=3 note distinte, >=2 livelli.
-create extension if not exists pg_trgm;
-create index if not exists perfumes_main_accords_trgm_idx on public.perfumes using gin (main_accords gin_trgm_ops);
-create index if not exists perfumes_top_notes_trgm_idx on public.perfumes using gin (top_notes gin_trgm_ops);
-create index if not exists perfumes_middle_notes_trgm_idx on public.perfumes using gin (middle_notes gin_trgm_ops);
-create index if not exists perfumes_base_notes_trgm_idx on public.perfumes using gin (base_notes gin_trgm_ops);
 create index if not exists perfumes_rating_count_idx on public.perfumes (rating_count desc nulls last, id);
 
 create or replace function public.trittico_norm(p_text text)
-returns text language sql immutable as $$
+returns text language sql immutable set search_path = '' as $$
   select trim(regexp_replace(
     translate(lower(coalesce(p_text,'')),
       'àáâäèéêëìíîïòóôöùúûüçñ’&',
@@ -18,7 +13,7 @@ returns text language sql immutable as $$
 $$;
 
 create or replace function public.trittico_tokens(p_text text)
-returns text[] language sql immutable as $$
+returns text[] language sql immutable set search_path = '' as $$
   select coalesce(array_agg(distinct t), '{}')
   from (
     select public.trittico_norm(trim(both ' ''"[]' from x)) as t
@@ -28,7 +23,7 @@ returns text[] language sql immutable as $$
 $$;
 
 create or replace function public.trittico_family_accords(p_famiglia text)
-returns text[] language sql immutable as $$
+returns text[] language sql immutable set search_path = '' as $$
   select case p_famiglia
     when 'Agrumata' then array['citrus','citrusy']
     when 'Aromatica' then array['aromatic','herbal','fougere']
@@ -58,16 +53,17 @@ returns table (
 )
 language sql stable security invoker set search_path = public as $$
   with base as (
-    select p.*,
+    select p.id, p.name, p.brand, p.release_year, p.concentration, p.rating_count, p.main_accords, p.top_notes, p.middle_notes, p.base_notes, p.perfumers, p.url,
       public.trittico_tokens(p.main_accords) as accords,
       public.trittico_tokens(p.top_notes) as testa,
       public.trittico_tokens(p.middle_notes) as cuore,
       public.trittico_tokens(p.base_notes) as fondo
     from public.perfumes p
     where coalesce(trim(p.brand),'') <> '' and coalesce(trim(p.name),'') <> ''
-      and (p_famiglia is null or p.main_accords ilike any (select '%' || a || '%' from unnest(public.trittico_family_accords(p_famiglia)) a))
       and (p_brands is null or public.trittico_norm(p.brand) = any (select public.trittico_norm(b) from unnest(p_brands) b))
-      and (p_famiglia is null or public.trittico_tokens(p.main_accords) && public.trittico_family_accords(p_famiglia))
+      and public.trittico_tokens(p.main_accords) && (case when p_famiglia is null
+        then array['citrus','citrusy','aromatic','herbal','fougere','marine','aquatic','ozonic','salty','floral','floral notes','white floral','yellow floral','fruity','tropical','green','green notes','warm spicy','fresh spicy','soft spicy','spicy','woody','woody notes','amber','ambery','oriental','gourmand','leather','leathery','musky','musky notes']
+        else public.trittico_family_accords(p_famiglia) end)
   ), complete as (
     select * from base
     where cardinality(accords) > 0
@@ -87,7 +83,7 @@ language sql stable security invoker set search_path = public as $$
          perfumers, url
   from complete c
   where not exists (
-    select 1 from jsonb_array_elements(coalesce(p_includi,'[]'::jsonb)) grp
+    select 1 from jsonb_array_elements(case when jsonb_typeof(p_includi)='array' then p_includi else '[]'::jsonb end) grp
     where not exists (
       select 1 from jsonb_array_elements_text(grp) v(variant)
       join unnest(c.testa || c.cuore || c.fondo) n on
@@ -98,7 +94,7 @@ language sql stable security invoker set search_path = public as $$
     )
   )
   and not exists (
-    select 1 from jsonb_array_elements(coalesce(p_escludi,'[]'::jsonb)) grp
+    select 1 from jsonb_array_elements(case when jsonb_typeof(p_escludi)='array' then p_escludi else '[]'::jsonb end) grp
     join jsonb_array_elements_text(grp) v(variant) on true
     join unnest(c.testa || c.cuore || c.fondo) n on
       (public.trittico_norm(v.variant) in ('blood','sangue','snow','neve') and n = public.trittico_norm(v.variant))
@@ -126,7 +122,7 @@ returns table (
 language sql stable security invoker set search_path = public as $$
   select * from public.trittico_candidates(p_famiglia, p_brands, p_includi, p_escludi)
   limit least(greatest(coalesce(p_limite,300),1),1000)
-  offset greatest(coalesce(p_offset,0),0)
+  offset least(greatest(coalesce(p_offset,0),0),10000)
 $$;
 
 create or replace function public.trittico_pool_count(p_famiglia text)
@@ -140,3 +136,9 @@ revoke all on function public.trittico_pool(text,text[],jsonb,jsonb,integer,inte
 grant execute on function public.trittico_pool(text,text[],jsonb,jsonb,integer,integer) to authenticated;
 revoke all on function public.trittico_pool_count(text) from public, anon;
 grant execute on function public.trittico_pool_count(text) to authenticated;
+revoke all on function public.trittico_norm(text) from public, anon;
+grant execute on function public.trittico_norm(text) to authenticated;
+revoke all on function public.trittico_tokens(text) from public, anon;
+grant execute on function public.trittico_tokens(text) to authenticated;
+revoke all on function public.trittico_family_accords(text) from public, anon;
+grant execute on function public.trittico_family_accords(text) to authenticated;
