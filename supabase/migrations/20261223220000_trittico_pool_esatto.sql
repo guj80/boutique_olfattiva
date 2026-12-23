@@ -8,14 +8,23 @@ create index if not exists perfumes_middle_notes_trgm_idx on public.perfumes usi
 create index if not exists perfumes_base_notes_trgm_idx on public.perfumes using gin (base_notes gin_trgm_ops);
 create index if not exists perfumes_rating_count_idx on public.perfumes (rating_count desc nulls last, id);
 
+create or replace function public.trittico_norm(p_text text)
+returns text language sql immutable as $$
+  select trim(regexp_replace(
+    translate(lower(coalesce(p_text,'')),
+      'àáâäèéêëìíîïòóôöùúûüçñ’&',
+      'aaaaeeeeiiiioooouuuucn  '),
+    '[^a-z0-9]+', ' ', 'g'))
+$$;
+
 create or replace function public.trittico_tokens(p_text text)
 returns text[] language sql immutable as $$
   select coalesce(array_agg(distinct t), '{}')
   from (
     select public.trittico_norm(trim(both ' ''"[]' from x)) as t
-    from regexp_split_to_table(coalesce(p_text,''), '[,;|•·/]') as x
+    from regexp_split_to_table(coalesce(p_text,''), '[,;|•·/]|\s+and\s+', 'i') as x
   ) s
-  where t <> '' and t not in ('top notes','middle notes','base notes','heart notes','head notes','notes','note','unknown','n/a','none','null','non dichiarate','non dichiarato')
+  where t <> '' and t not in ('top notes','middle notes','base notes','heart notes','head notes','note di testa','note di cuore','note di fondo','notes','note','unknown','n a','na','none','null','non dichiarate','non dichiarato')
 $$;
 
 create or replace function public.trittico_family_accords(p_famiglia text)
@@ -36,22 +45,11 @@ returns text[] language sql immutable as $$
     else '{}'::text[] end
 $$;
 
-create or replace function public.trittico_norm(p_text text)
-returns text language sql immutable as $$
-  select trim(regexp_replace(
-    translate(lower(coalesce(p_text,'')),
-      'àáâäèéêëìíîïòóôöùúûüçñ’&',
-      'aaaaeeeeiiiioooouuuucn  '),
-    '[^a-z0-9]+', ' ', 'g'))
-$$;
-
-create or replace function public.trittico_pool(
+create or replace function public.trittico_candidates(
   p_famiglia text,
   p_brands text[] default null,
   p_includi jsonb default '[]'::jsonb,
-  p_escludi jsonb default '[]'::jsonb,
-  p_limite integer default 300,
-  p_offset integer default 0
+  p_escludi jsonb default '[]'::jsonb
 )
 returns table (
   id bigint, name text, brand text, release_year integer, concentration text,
@@ -93,25 +91,52 @@ language sql stable security invoker set search_path = public as $$
     where not exists (
       select 1 from jsonb_array_elements_text(grp) v(variant)
       join unnest(c.testa || c.cuore || c.fondo) n on
-        (lower(v.variant) in ('blood','sangue','snow','neve') and n = lower(v.variant))
-        or (lower(v.variant) not in ('blood','sangue','snow','neve')
-            and (' ' || n || ' ') like ('% ' || replace(replace(replace(lower(v.variant),'\','\\'),'%','\%'),'_','\_') || ' %') escape '\'
-            and not (lower(v.variant) in ('muschio','musk') and n in ('muschio di quercia','oakmoss')))
+        (public.trittico_norm(v.variant) in ('blood','sangue','snow','neve') and n = public.trittico_norm(v.variant))
+        or (public.trittico_norm(v.variant) not in ('blood','sangue','snow','neve')
+            and (' ' || n || ' ') like ('% ' || replace(replace(replace(public.trittico_norm(v.variant),'\','\\'),'%','\%'),'_','\_') || ' %') escape '\'
+            and not (public.trittico_norm(v.variant) in ('muschio','musk') and n in ('muschio di quercia','oakmoss')))
     )
   )
   and not exists (
     select 1 from jsonb_array_elements(coalesce(p_escludi,'[]'::jsonb)) grp
     join jsonb_array_elements_text(grp) v(variant) on true
     join unnest(c.testa || c.cuore || c.fondo) n on
-      (lower(v.variant) in ('blood','sangue','snow','neve') and n = lower(v.variant))
-      or (lower(v.variant) not in ('blood','sangue','snow','neve')
-          and (' ' || n || ' ') like ('% ' || replace(replace(replace(lower(v.variant),'\','\\'),'%','\%'),'_','\_') || ' %') escape '\'
-          and not (lower(v.variant) in ('muschio','musk') and n in ('muschio di quercia','oakmoss')))
+      (public.trittico_norm(v.variant) in ('blood','sangue','snow','neve') and n = public.trittico_norm(v.variant))
+      or (public.trittico_norm(v.variant) not in ('blood','sangue','snow','neve')
+          and (' ' || n || ' ') like ('% ' || replace(replace(replace(public.trittico_norm(v.variant),'\','\\'),'%','\%'),'_','\_') || ' %') escape '\'
+          and not (public.trittico_norm(v.variant) in ('muschio','musk') and n in ('muschio di quercia','oakmoss')))
   )
   order by rating_count desc nulls last, id
+$$;
+
+-- Pool app: tetto 1000. Count audit: stessa logica senza tetto.
+create or replace function public.trittico_pool(
+  p_famiglia text,
+  p_brands text[] default null,
+  p_includi jsonb default '[]'::jsonb,
+  p_escludi jsonb default '[]'::jsonb,
+  p_limite integer default 300,
+  p_offset integer default 0
+)
+returns table (
+  id bigint, name text, brand text, release_year integer, concentration text,
+  rating_count integer, main_accords text, top_notes text, middle_notes text,
+  base_notes text, perfumers text, url text
+)
+language sql stable security invoker set search_path = public as $$
+  select * from public.trittico_candidates(p_famiglia, p_brands, p_includi, p_escludi)
   limit least(greatest(coalesce(p_limite,300),1),1000)
   offset greatest(coalesce(p_offset,0),0)
 $$;
 
+create or replace function public.trittico_pool_count(p_famiglia text)
+returns bigint language sql stable security invoker set search_path = public as $$
+  select count(*)::bigint from public.trittico_candidates(p_famiglia, null, '[]'::jsonb, '[]'::jsonb)
+$$;
+
+revoke all on function public.trittico_candidates(text,text[],jsonb,jsonb) from public, anon;
+grant execute on function public.trittico_candidates(text,text[],jsonb,jsonb) to authenticated;
 revoke all on function public.trittico_pool(text,text[],jsonb,jsonb,integer,integer) from public, anon;
 grant execute on function public.trittico_pool(text,text[],jsonb,jsonb,integer,integer) to authenticated;
+revoke all on function public.trittico_pool_count(text) from public, anon;
+grant execute on function public.trittico_pool_count(text) to authenticated;
