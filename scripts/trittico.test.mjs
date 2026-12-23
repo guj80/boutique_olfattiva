@@ -64,3 +64,10 @@ test('owned/excluded e combinazioni note AND senza rilassamento silenzioso', () 
   assert.equal(selectExactCandidates([both], { family: 'Verde', ownedKeys: new Set([pairKey(both.brand, both.name)]), pairKey }).length, 0);
   assert.equal(selectExactCandidates([both], { family: 'Verde', excludedKeys: new Set([pairKey(both.brand, both.name)]), pairKey }).length, 0);
 });
+test('negativi audit: placeholder, traduzioni duplicate, vocabolario accordi', () => {
+  assert.equal(assessCompleteExact(completeRow('Verde', 'Placeholder', { top_notes: 'Top Notes, Notes', middle_notes: 'Heart Notes', base_notes: 'Base Notes' })).eligible, false);
+  assert.equal(assessCompleteExact(completeRow('Verde', 'Tradotte', { top_notes: 'Rose', middle_notes: 'Rosa', base_notes: 'Musk' })).eligible, false);
+  for (const [family, accord] of [['Gourmand','gourmand'],['Ambrata','oriental'],['Agrumata','citrusy'],['Speziata','soft spicy'],['Marina','mineral'],['Gourmand','creamy']]) {
+    assert.equal(selectExactCandidates([completeRow(family, 'Vocabolario', { main_accords: accord })], { family, pairKey }).length, 1, `${family}/${accord}`);
+  }
+});

@@ -78,7 +78,7 @@ export async function collectProposals(filters: ScoutFilters, ownedKeys: string[
   let avviso: string | null = null;
   let qualita: ScoutResponse['qualita'];
   for (let attempt = 0; attempt < 4 && collected.length < 3; attempt += 1) {
-    const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, excludedKeys: Array.from(seen) }) });
+    const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, scoutFamily: resolvedFamily ?? filters.scoutFamily, excludedKeys: Array.from(seen) }) });
     const data = (await res.json()) as ScoutResponse;
     resolvedFamily = data.resolvedFamily ?? resolvedFamily;
     totalMatches = data.totalMatches ?? totalMatches;

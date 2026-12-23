@@ -18,7 +18,7 @@ const DESIGNER_BRANDS = new Set([
   'yves saint laurent', 'ysl', 'giorgio armani', 'armani', 'prada', 'valentino',
   'givenchy', 'cartier', 'bulgari', 'bvlgari', 'versace', 'gucci', 'burberry',
   'loewe', 'celine', 'louis vuitton', 'maison margiela', 'jean paul gaultier',
-  'paco rabanne', 'carolina herrera', 'hugo boss', 'calvin klein', 'kenzo',
+  'paco rabanne', 'carolina herrera', 'hugo boss', 'calvin klein', 'kenzo', 'dolce gabbana', 'dolce and gabbana', 'ralph lauren', 'issey miyake', 'salvatore ferragamo', 'ferragamo', 'elie saab', 'jimmy choo', 'michael kors', 'marc jacobs', 'vera wang', 'donna karan', 'dkny',
   'narciso rodriguez', 'mugler', 'lancome', 'acqua di parma', 'jo malone',
   'jo malone london', 'lalique', 'montblanc', 'azzaro', 'chloe', 'coach',
 ]);
@@ -39,7 +39,7 @@ function brandKey(brand?: string | null): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9&'\s-]/g, ' ')
+    .replace(/['’]/g, ' ').replace(/[^a-z0-9&\s-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -49,7 +49,7 @@ function classifyBrand(brand?: string | null): 'Designer' | 'Nicchia' | 'Artisti
   if (ARTISTIC_BRANDS.has(b)) return 'Artistico';
   if (DESIGNER_BRANDS.has(b)) return 'Designer';
   for (const d of Array.from(DESIGNER_BRANDS)) if (b.startsWith(`${d} `)) return 'Designer';
-  for (const a of Array.from(ARTISTIC_BRANDS)) if (b.includes(a)) return 'Artistico';
+  for (const a of Array.from(ARTISTIC_BRANDS)) if (b === a || b.startsWith(`${a} `)) return 'Artistico';
   return 'Nicchia';
 }
 function shuffle<T>(items: T[]): T[] {
@@ -65,13 +65,13 @@ function sanitizeToken(token: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
     .trim();
 }
 function noteGroups(rawNotes: string[]): string[][] {
   return rawNotes
     .map((raw) =>
-      Array.from(new Set([raw, ...getNoteSearchVariants(raw)].map(sanitizeToken).filter((v) => v.length >= 2))).slice(0, 6)
+      Array.from(new Set([raw.trim().toLowerCase(), ...getNoteSearchVariants(raw)].flatMap((v) => [v, sanitizeToken(v)]).filter((v) => v.length >= 2))).slice(0, 8)
     )
     .filter((g) => g.length > 0);
 }
@@ -97,8 +97,10 @@ export async function POST(req: Request) {
     const mode = body.mode === 'ultranicchia' ? 'ultranicchia' : 'trittico';
     const requestedFamily = typeof body.scoutFamily === 'string' ? body.scoutFamily : 'Qualsiasi';
     const lastFamily = typeof body.lastFamily === 'string' ? body.lastFamily : null;
-    const includeNotes: string[] = Array.isArray(body.includeNotes) ? body.includeNotes : [];
-    const excludeNotes: string[] = Array.isArray(body.excludeNotes) ? body.excludeNotes : [];
+    const rawInclude = Array.isArray(body.includeNotes) ? body.includeNotes : [];
+    const rawExclude = Array.isArray(body.excludeNotes) ? body.excludeNotes : [];
+    if (rawInclude.length > 10 || rawExclude.length > 10 || [...rawInclude, ...rawExclude].some((x: any) => typeof x !== 'string' || x.length > 80)) return NextResponse.json({ error: 'Note includi/escludi non valide: massimo 10, testo breve.' }, { status: 400 });
+    const includeNotes: string[] = rawInclude; const excludeNotes: string[] = rawExclude;
     const ownedKeys = new Set<string>(Array.isArray(body.ownedKeys) ? body.ownedKeys : []);
     const excludedKeys = new Set<string>([...(Array.isArray(body.excludedKeys) ? body.excludedKeys : []), ...(Array.isArray(body.excludeKeys) ? body.excludeKeys : [])]);
 
@@ -109,14 +111,17 @@ export async function POST(req: Request) {
     }
     const supabase = supabaseUserClient(auth.token!);
 
-    let resolvedFamily: string | null =
-      requestedFamily && requestedFamily !== 'Qualsiasi' ? requestedFamily : null;
-    if (!resolvedFamily && includeNotes.length === 0 && mode === 'trittico') {
+    const canonicalFamily = PURE_FAMILIES.find((f) => f.toLowerCase() === requestedFamily.trim().toLowerCase());
+    if (requestedFamily.trim() !== 'Qualsiasi' && !canonicalFamily) return NextResponse.json({ error: `Famiglia non valida: ${requestedFamily}.` }, { status: 400 });
+    let resolvedFamily: string | null = canonicalFamily ?? null;
+    if (!resolvedFamily && mode === 'trittico') {
       const pool = PURE_FAMILIES.filter((f) => f !== lastFamily);
       resolvedFamily = pool[Math.floor(Math.random() * pool.length)] || null;
     }
     const includeGroups = noteGroups(includeNotes);
     const excludeGroups = noteGroups(excludeNotes);
+    if ((includeNotes.some((x) => x.trim()) && includeGroups.length !== includeNotes.filter((x) => x.trim()).length) || (excludeNotes.some((x) => x.trim()) && excludeGroups.length !== excludeNotes.filter((x) => x.trim()).length)) return NextResponse.json({ error: 'Nota includi/escludi non valida o troppo generica.' }, { status: 400 });
+    const includeVariants = new Set(includeGroups.flat()); if (excludeGroups.flat().some((v) => includeVariants.has(v))) return NextResponse.json({ error: 'Conflitto criteri esatti: stessa nota da includere ed escludere.' }, { status: 400 });
 
     if (mode === 'ultranicchia') {
       const rows: any[] = []; const valid: any[] = []; const pageSize = 400;
@@ -209,7 +214,7 @@ export async function POST(req: Request) {
         url_foto_vetrina: null,
       };
     });
-    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: (() => { const cats = new Set(picked.map((x) => x.category)); const missingCats = ['Designer','Nicchia','Artistico'].filter((c) => !cats.has(c as ScoutCategory)); const base = avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes); return missingCats.length ? `${base ? `${base} ` : ''}Categorie mancanti per criteri esatti: ${missingCats.join(', ')}.` : base; })(), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }
