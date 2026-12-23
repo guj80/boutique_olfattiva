@@ -5,7 +5,7 @@ import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/families';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
 import { assessPerfumeSheet } from '@/lib/catalogo-qualita';
-import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact } from '@/lib/trittico-exatto.mjs';
+import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact, familyDominance, expertShortlist, dataQualityFlags } from '@/lib/trittico-exatto.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,10 +48,33 @@ function classifyBrand(brand?: string | null): 'Designer' | 'Nicchia' | 'Artisti
   if (!b) return 'Nicchia';
   if (ARTISTIC_BRANDS.has(b)) return 'Artistico';
   if (DESIGNER_BRANDS.has(b)) return 'Designer';
+  if (NICHE_BRANDS.has(b)) return 'Nicchia';
   for (const d of Array.from(DESIGNER_BRANDS)) if (b.startsWith(`${d} `)) return 'Designer';
   for (const a of Array.from(ARTISTIC_BRANDS)) if (b === a || b.startsWith(`${a} `)) return 'Artistico';
   return 'Nicchia';
 }
+
+// Nicchia da lista editoriale dichiarata. Chi non e' in nessuna lista resta
+// Nicchia per esclusione, ma dichiarato tale e mai preferito a una maison
+// nicchia riconosciuta: un esperto distingue le due cose.
+const NICHE_BRANDS = new Set([
+  'amouage', 'creed', 'xerjoff', 'maison francis kurkdjian', 'initio',
+  'parfums de marly', 'memo paris', 'memo', 'by kilian', 'kilian',
+  'bond no 9', 'roja parfums', 'roja dove', 'clive christian',
+  'henry jacques', 'robert piguet', 'areej le dore', 'bortnikoff',
+  'sultan pasha', 'ensar oud', 'tauer perfumes', 'andy tauer',
+  'atelier des ors', 'jul et mad', 'puredistance', 'stephane humbert lucas',
+  'liquides imaginaires', 'atelier cologne', 'ex nihilo', 'mizensir',
+  'parfum d empire', 'nishane', 'bois 1920', 'casamorati', 'sospiro',
+  'tiziana terenzi', 'v canto', 'gissah', 'lattafa', 'armaf',
+]);
+function categorySource(brand?: string | null): 'lista' | 'esclusione' {
+  const b = brandKey(brand);
+  if (DESIGNER_BRANDS.has(b) || ARTISTIC_BRANDS.has(b) || NICHE_BRANDS.has(b)) return 'lista';
+  for (const set of [DESIGNER_BRANDS, ARTISTIC_BRANDS, NICHE_BRANDS]) for (const x of Array.from(set)) if (b.startsWith(`${x} `)) return 'lista';
+  return 'esclusione';
+}
+
 function shuffle<T>(items: T[]): T[] {
   const arr = items.slice();
   for (let i = arr.length - 1; i > 0; i--) {
@@ -186,7 +209,13 @@ export async function POST(req: Request) {
         .not('main_accords', 'is', null)
         .order('rating_count', { ascending: false, nullsFirst: false }).order('id', { ascending: true })
         .range(page * pageSize, page * pageSize + pageSize - 1);
-      if (resolvedFamily && (FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily]) query = query.or((FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily].map((a: string) => `main_accords.ilike.%${a}%`).join(','));
+      if (resolvedFamily && (FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily]) {
+        const accordOr = (FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily].map((a: string) => `main_accords.ilike.%${a}%`);
+        // Muschiata/Ambrata lessicali da nota: prefiltro largo, verifica esatta in app.
+        const noteTerms = resolvedFamily === 'Muschiata' ? ['musk','muschio'] : resolvedFamily === 'Ambrata' ? ['amber','ambra'] : [];
+        const noteOr = noteTerms.flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`]);
+        query = query.or([...accordOr, ...noteOr].join(','));
+      }
       if (includeGroups.length > 0) query = query.or(includeGroups[0].map((v) => v.replace(/[,()"%_\\]/g, ' ').trim()).filter(Boolean).flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`]).join(','));
       if (brands) query = query.or([...Array.from(brands), "Penhaligon's", "L'Artisan Parfumeur", 'Hermès', 'Chloé', 'Lancôme', 'Frédéric Malle', "État Libre d'Orange"].map((b) => `brand.ilike.${b}`).join(','));
       const { data, error } = await query;
@@ -222,8 +251,13 @@ export async function POST(req: Request) {
     const picked: Array<{ row: any; category: ScoutCategory }> = [];
     const used = new Set<string>();
     for (const cat of ['Designer', 'Nicchia', 'Artistico'] as const) {
-      const chosen = shuffle(byCategory[cat].slice(0, 60)).find(
-        (r) => !used.has(makeScoutPairKey(r.brand, r.name))
+      // Esperto: solo fascia alta del tier migliore (dominante > forte >
+      // presente); in Nicchia le maison da lista battono l'esclusione.
+      let pool = byCategory[cat];
+      if (cat === 'Nicchia') { const listed = pool.filter((r: any) => categorySource(r.brand) === 'lista'); if (listed.length) pool = listed; }
+      const shortlist = resolvedFamily ? expertShortlist(pool, resolvedFamily, 10).map((x: any) => x.row) : pool.slice(0, 60);
+      const chosen = shuffle(shortlist).find(
+        (r: any) => !used.has(makeScoutPairKey(r.brand, r.name))
       );
       if (chosen) {
         used.add(makeScoutPairKey(chosen.brand, chosen.name));
@@ -256,7 +290,11 @@ export async function POST(req: Request) {
         note_fondo: fondo,
         categoria: category,
         fonte: 'catalogo' as const,
-        motivo: motivoPiramide(row.name, testa, cuore, fondo),
+        dominanza: fam ? familyDominance(row, fam).tier : null,
+        evidenza_famiglia: fam ? familyDominance(row, fam).evidence : null,
+        categoria_fonte: categorySource(row.brand),
+        qualita_dati: dataQualityFlags(row),
+        motivo: fam ? `${fam} ${familyDominance(row, fam).tier}: ${familyDominance(row, fam).evidence}. ${motivoPiramide(row.name, testa, cuore, fondo)}` : motivoPiramide(row.name, testa, cuore, fondo),
         url_foto_vetrina: null,
       };
     });

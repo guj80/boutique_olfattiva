@@ -36,7 +36,7 @@ returns text[] language sql immutable set search_path = '' as $$
     when 'Ambrata' then array['amber','ambery','oriental']
     when 'Gourmand' then array['gourmand']
     when 'Cuoiata' then array['leather','leathery']
-    when 'Muschiata' then array['musky','musky notes']
+    when 'Muschiata' then array['musky','musky notes','musk']
     else '{}'::text[] end
 $$;
 
@@ -61,9 +61,20 @@ language sql stable security invoker set search_path = public as $$
     from public.perfumes p
     where coalesce(trim(p.brand),'') <> '' and coalesce(trim(p.name),'') <> ''
       and (p_brands is null or public.trittico_norm(p.brand) = any (select public.trittico_norm(b) from unnest(p_brands) b))
-      and public.trittico_tokens(p.main_accords) && (case when p_famiglia is null
-        then array['citrus','citrusy','aromatic','herbal','fougere','marine','aquatic','ozonic','salty','floral','floral notes','white floral','yellow floral','fruity','tropical','green','green notes','warm spicy','fresh spicy','soft spicy','spicy','woody','woody notes','amber','ambery','oriental','gourmand','leather','leathery','musky','musky notes']
-        else public.trittico_family_accords(p_famiglia) end)
+      and (
+        public.trittico_tokens(p.main_accords) && (case when p_famiglia is null
+          then array['citrus','citrusy','aromatic','herbal','fougere','marine','aquatic','ozonic','salty','floral','floral notes','white floral','yellow floral','fruity','tropical','green','green notes','warm spicy','fresh spicy','soft spicy','spicy','woody','woody notes','amber','ambery','oriental','gourmand','leather','leathery','musky','musky notes','musk']
+          else public.trittico_family_accords(p_famiglia) end)
+        -- Muschiata/Ambrata lessicali da nota dichiarata (catalogo reale:
+        -- nessun accordo musky/amber/oriental). Parola intera, esclusioni prima.
+        or (coalesce(p_famiglia,'Muschiata') = 'Muschiata' and exists (
+          select 1 from unnest(public.trittico_tokens(p.top_notes) || public.trittico_tokens(p.middle_notes) || public.trittico_tokens(p.base_notes)) n
+          where n not in ('oakmoss','oak moss','muschio di quercia','muschio vegetale','tree moss','moss','muscat grape')
+            and ((' ' || n || ' ') like '% musk %' or (' ' || n || ' ') like '% muschio %')))
+        or (coalesce(p_famiglia,'Ambrata') = 'Ambrata' and exists (
+          select 1 from unnest(public.trittico_tokens(p.top_notes) || public.trittico_tokens(p.middle_notes) || public.trittico_tokens(p.base_notes)) n
+          where (' ' || n || ' ') like '% amber %' or (' ' || n || ' ') like '% ambra %' or n in ('ambergris','amberwood')))
+      )
   ), complete as (
     select * from base
     where cardinality(accords) > 0

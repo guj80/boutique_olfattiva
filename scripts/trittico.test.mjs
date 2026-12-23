@@ -7,7 +7,7 @@ const brands = ['Designer Casa', 'Nicchia Casa', 'Artistico Casa'];
 function completeRow(family, brand, extra = {}) {
   return {
     brand, name: `${family} ${brand}`, main_accords: FAMILY_ACCORDS[family][0],
-    top_notes: 'Bergamot, Green Leaves', middle_notes: 'Iris, Rose', base_notes: 'Musk, Cedarwood', ...extra,
+    top_notes: 'Bergamot, Green Leaves', middle_notes: 'Iris, Rose', base_notes: 'Cedarwood, Vetiver', ...extra,
   };
 }
 
@@ -53,7 +53,7 @@ test('completezza esatta: 3 note distinte su 2 livelli, accordi e famiglia obbli
   assert.equal(assessCompleteExact(completeRow('Verde', 'Un Livello', { top_notes: 'Bergamot, Iris, Musk', middle_notes: '', base_notes: '' })).eligible, false);
   assert.equal(assessCompleteExact(completeRow('Verde', 'Ripetute', { top_notes: 'Iris', middle_notes: 'Iris', base_notes: 'Iris' })).eligible, false);
   assert.equal(assessCompleteExact(completeRow('Verde', 'Senza Accordi', { main_accords: '' })).eligible, false);
-  assert.equal(assessCompleteExact(completeRow('Verde', 'Accordo Ignoto', { main_accords: 'fresh' })).eligible, false);
+  assert.equal(assessCompleteExact(completeRow('Verde', 'Accordo Ignoto', { main_accords: 'fresh', base_notes: 'Cedar, Vetiver' })).eligible, false);
 });
 
 test('owned/excluded e combinazioni note AND senza rilassamento silenzioso', () => {
@@ -70,4 +70,37 @@ test('negativi audit: placeholder, traduzioni duplicate, vocabolario accordi', (
   for (const [family, accord] of [['Gourmand','gourmand'],['Ambrata','oriental'],['Agrumata','citrusy'],['Speziata','soft spicy'],['Marina','marine'],['Verde','green notes']]) {
     assert.equal(selectExactCandidates([completeRow(family, 'Vocabolario', { main_accords: accord })], { family, pairKey }).length, 1, `${family}/${accord}`);
   }
+});
+
+test('Muschiata/Ambrata lessicali da nota esatta, mai approssimate', () => {
+  const mk = (brand, base) => completeRow('Verde', brand, { main_accords: 'green', base_notes: base });
+  const rows = [mk('Musk','White Musk, Cedar'), mk('Muschio','Muschio Bianco, Cedar'), mk('Ambra','Amber, Cedar'), mk('AmbraGrigia','Ambra Grigia, Cedar'), mk('Ambergris','Ambergris, Cedar'),
+    mk('Oak','Oakmoss, Cedar'), mk('Quercia','Muschio di Quercia, Cedar'), mk('Moss','Moss, Cedar'), mk('Muscat','Muscat Grape, Cedar'),
+    mk('Powdery','Powdery, Cedar'), mk('Resina','Labdanum, Benzoin'), mk('Ambrette','Ambrette, Cedar'), mk('Ambroxan','Ambroxan, Cedar')];
+  assert.deepEqual(selectExactCandidates(rows,{family:'Muschiata',pairKey}).map(r=>r.brand), ['Musk','Muschio']);
+  assert.deepEqual(selectExactCandidates(rows,{family:'Ambrata',pairKey}).map(r=>r.brand), ['Ambra','AmbraGrigia','Ambergris']);
+});
+
+import { familyDominance, expertShortlist, dataQualityFlags } from '../lib/trittico-exatto.mjs';
+test('esperto: presenza != dominanza (Bandit presente, Clive forte, Kavianca dominante)', () => {
+  const bandit = { brand:'Robert Piguet', name:'Bandit', main_accords:'leather, green, animalic', top_notes:'Aldehydes, Bergamot', middle_notes:'Carnation, Jasmine', base_notes:'Oakmoss, Leather, Civet, Vetiver, Patchouli, Myrrh, Musk, Amber, Coconut' };
+  const clive = { brand:'Clive Christian', name:'No 1', main_accords:'floral, powdery', top_notes:'Bergamot', middle_notes:'Rose, Jasmine', base_notes:'Vanilla, Sandalwood, Amber, Tonka, Benzoin, Cedarwood, Musk' };
+  const kav = { brand:'Henry Jacques', name:'Kavianca', main_accords:'floral, powdery', top_notes:'Bergamot', middle_notes:'Rose', base_notes:'Musk, Amber, Vanilla' };
+  assert.equal(familyDominance(bandit,'Ambrata').tier,'presente');
+  assert.equal(familyDominance(clive,'Ambrata').tier,'forte');
+  assert.equal(familyDominance(kav,'Muschiata').tier,'dominante');
+  // Shortlist esperta: mai un presente se esiste forte/dominante
+  assert.deepEqual(expertShortlist([bandit,clive],'Ambrata').map(x=>x.row.brand),['Clive Christian']);
+});
+test('esperto: accordo guida dominante, terzo accordo presente, concorrenti dichiarate', () => {
+  const lead = completeRow('Verde','Guida',{main_accords:'green, woody, citrus'});
+  const third = completeRow('Verde','Terzo',{main_accords:'woody, citrus, green'});
+  assert.equal(familyDominance(lead,'Verde').tier,'dominante');
+  const d = familyDominance(third,'Verde');
+  assert.equal(d.tier,'presente'); assert.deepEqual(d.competingBefore,['Legnosa','Agrumata']);
+  assert.deepEqual(expertShortlist([third,lead],'Verde').map(x=>x.row.brand),['Guida']);
+});
+test('qualita dati: bandiere dichiarate, nessuna correzione inventata', () => {
+  assert.ok(dataQualityFlags({brand:'X',name:'Y',top_notes:'Iris',middle_notes:'Iris',base_notes:'Iris'}).includes('nota_ripetuta_tre_livelli'));
+  assert.ok(dataQualityFlags({brand:'X',name:'Y'}).includes('fonte_catalogo_assente'));
 });

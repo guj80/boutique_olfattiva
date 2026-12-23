@@ -26,6 +26,10 @@ export interface ScoutProposal {
   categoria: ScoutCategory;
   fonte: 'catalogo' | 'ultranicchia';
   motivo: string;
+  dominanza?: 'dominante' | 'forte' | 'presente' | null;
+  evidenza_famiglia?: string | null;
+  categoria_fonte?: 'lista' | 'esclusione';
+  qualita_dati?: string[];
   url_foto_vetrina: string | null;
 }
 
