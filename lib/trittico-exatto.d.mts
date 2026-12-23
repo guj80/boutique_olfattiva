@@ -8,3 +8,5 @@ export function familyDominance(row: any, family: string): { tier: 'dominante'|'
 export function rankExpertCandidates(rows: any[], family: string): { row: any; dominance: ReturnType<typeof familyDominance> }[];
 export function expertShortlist(rows: any[], family: string, size?: number): { row: any; dominance: ReturnType<typeof familyDominance> }[];
 export function dataQualityFlags(row: any): string[];
+export function contrastBetween(a: any, b: any): { score: number; pyramidDistance: number | null; sharedNotes: string[]; yearDiff: number | null; noseDifferent: boolean | null; motivi: string[] };
+export function selectContrastTrio(groups: Array<{ categoria: string; rows: any[] }>, family: string, opts?: { seed?: number; shortlistSize?: number }): { picks: Array<{ categoria: string; row: any; dominance: any; contrasto: { score: number | null; motivi: string[] } }>; categorie_mancanti: string[]; contrasto_totale?: number };

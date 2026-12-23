@@ -964,6 +964,24 @@ export default function CollezionePage() {
                                   </p>
                                 )}
 
+                                {(item.provenienza || item.contrasto?.motivi?.length) && (
+                                  <div className="space-y-1 text-[11px] leading-relaxed text-[#B8A9C9]">
+                                    {item.provenienza && (
+                                      <p>
+                                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Provenienza </span>
+                                        {item.provenienza.etichetta}
+                                        {item.anno ? ` · anno dichiarato ${item.anno}` : ' · anno non dichiarato'}
+                                      </p>
+                                    )}
+                                    {item.contrasto?.motivi?.map((motivo) => (
+                                      <p key={motivo}>
+                                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Contrasto </span>
+                                        {motivo}
+                                      </p>
+                                    ))}
+                                  </div>
+                                )}
+
                                 {(item.note_testa || item.note_cuore || item.note_fondo) && (
                                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
                                     {item.note_testa && (
