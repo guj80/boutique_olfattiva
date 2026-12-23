@@ -27,12 +27,31 @@ promozione staging, merge solo su via di Luca.
   cambia l'ordine dei simili mostrati, quindi va deciso dopo prova, non di nascosto.
 
 ## Test
-`node --test scripts/potenziamenti.test.mjs` → 9/9 (ricerca piramide, note
+`node --test scripts/potenziamenti.test.mjs` → 11/11 (ricerca piramide, note
 personali, alias sangue/neve, filtri livello/esclusione/stagione/stelle, solo
 complete, similarità deterministica solo-complete, gate Rancé A/D/duplicato/
 aggregatore, gate C/http/B, alias in esclusione).
 `tsc --noEmit` verde; `next build` verde con env Supabase dummy locale
 (senza env locali la build si ferma a `supabaseUrl is required`, preesistente).
+
+## Revisione avversariale 23 dic (stesso branch, prima del merge)
+Corretti difetti reali trovati rileggendo il diff: ricerca per sottostringa
+(`sangue` matchava anche Blood Orange, `rosa` dentro altre parole) → prefisso
+di parola + alias su voce intera; ordine collezione riordinato alfabeticamente
+→ ordine originale preservato; facets nota senza note lineari e conteggiati su
+tutta la collezione anche in tab Radar → lineari incluse, conteggio per tab;
+chips filtro ~24px → target tocco 36px. Gate import: `officialHost` era
+autodichiarato dal client (un aggregatore poteva dichiararsi ufficiale) e
+`fonte_dettagli`/provenance del client entravano tal quali → host ufficiale
+noto deciso dal server (`lib/source-policy`), aggregatori bloccati sempre,
+fonte di altra maison respinta, provenance costruita dal server con tipo
+onesto (piramide / piramide parziale / note senza livelli, prima tutto
+"piramide dichiarata" anche per B), `perfumes_id` validato intero, cap 200
+candidati, wildcard `ilike` neutralizzati. `similarHonest` con target
+incompleto restituiva comunque simili → ora nessuno. Resta: maison fuori
+allowlist con officialHost dichiarato dal client entra solo needs_review con
+`host_ufficiale_verificato_server: false`; requireUser/OWNER_USER_ID e
+service_role invariati (staging needs_review, nessuna promozione).
 
 ## Limiti veri
 - Lotti 2–10 del campione 200 restano bloccati: lista 180 non nel repo, nessun

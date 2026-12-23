@@ -5,7 +5,7 @@ export interface SearchHit<T = any> { profumo: T; matchedIn: string[]; personale
 export interface SearchOpts {
   q?: string; includeNotes?: string[]; excludeNotes?: string[]; layer?: LivelloNota;
   stagione?: string; occasione?: string; minStelle?: number; soloComplete?: boolean;
-  tab?: string; sort?: 'nome' | 'stelle' | 'completezza';
+  tab?: string; sort?: 'nome' | 'stelle' | 'completezza' | 'originale';
 }
 export interface SimilarHit<T = any> { profumo: T; score: number; parts: Record<string, { score: number; shared: string[] }>; sharedCount: number; motivo: string }
 export interface StagingRow {

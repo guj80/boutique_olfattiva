@@ -387,7 +387,7 @@ export default function CollezionePage() {
 
   // Ricerca vera: piramide, accordi, note personali, stagione, occasione
   // (prima solo nome/brand/note_olfattive). Logica pura in lib/potenziamenti.mjs.
-  const noteFacetList = useMemo(() => noteFacets(profumi).slice(0, 14), [profumi]);
+  const noteFacetList = useMemo(() => noteFacets(profumi.filter((p) => activeTab === 'radar' ? isRadarProfumo(p) : isCollezioneProfumo(p))).slice(0, 14), [profumi, activeTab]);
   const filteredProfumi = useMemo(() => {
     const inTab = profumi.filter((p) =>
       activeTab === 'radar' ? isRadarProfumo(p) : isCollezioneProfumo(p)
@@ -400,7 +400,7 @@ export default function CollezionePage() {
       stagione: selectedStagione,
       minStelle,
       soloComplete,
-      sort: 'nome',
+      sort: 'originale', // nessun riordino rispetto a oggi senza prova di Luca
     })
       .map((hit) => hit.profumo as Profumo)
       .filter(
@@ -1224,7 +1224,7 @@ export default function CollezionePage() {
                             ? { backgroundColor: aura.primary }
                             : { borderColor: `${aura.primary}35` }
                         }
-                        className={`rounded-full px-3 py-1 text-xs transition border ${
+                        className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${
                           selectedBrand === b
                             ? 'text-[#08060C] font-bold border-transparent'
                             : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'
@@ -1248,7 +1248,7 @@ export default function CollezionePage() {
                           ? { backgroundColor: aura.primary }
                           : { borderColor: `${aura.primary}35` }
                       }
-                      className={`rounded-full px-3 py-1 text-xs transition border ${
+                      className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${
                         selectedFamily === 'Tutte'
                           ? 'text-[#08060C] font-bold border-transparent'
                           : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'
@@ -1266,7 +1266,7 @@ export default function CollezionePage() {
                             ? { backgroundColor: aura.primary }
                             : { borderColor: `${aura.primary}35` }
                         }
-                        className={`rounded-full px-3 py-1 text-xs transition border ${
+                        className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${
                           selectedFamily === f
                             ? 'text-[#08060C] font-bold border-transparent'
                             : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'
@@ -1285,7 +1285,7 @@ export default function CollezionePage() {
                     {(['qualsiasi', 'testa', 'cuore', 'fondo'] as const).map((l) => (
                       <button key={l} type="button" onClick={() => setNoteLayer(l)}
                         style={noteLayer === l ? { backgroundColor: aura.primary } : { borderColor: `${aura.primary}35` }}
-                        className={`rounded-full px-3 py-1 text-xs transition border ${noteLayer === l ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
+                        className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${noteLayer === l ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
                         {l === 'qualsiasi' ? 'Qualsiasi livello' : l}
                       </button>
                     ))}
@@ -1301,7 +1301,7 @@ export default function CollezionePage() {
                             return next;
                           })}
                           style={st === 1 ? { backgroundColor: aura.primary } : st === 2 ? { borderColor: '#d97b6c', color: '#d97b6c' } : { borderColor: `${aura.primary}35` }}
-                          className={`rounded-full px-3 py-1 text-xs transition border ${st === 1 ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
+                          className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${st === 1 ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
                           {st === 2 ? '− ' : ''}{f.nota} · {f.n}
                         </button>
                       );
@@ -1312,20 +1312,20 @@ export default function CollezionePage() {
                   {['', 'Primavera', 'Estate', 'Autunno', 'Inverno'].map((st) => (
                     <button key={st || 'tutte'} type="button" onClick={() => setSelectedStagione(st)}
                       style={selectedStagione === st ? { backgroundColor: aura.primary } : { borderColor: `${aura.primary}35` }}
-                      className={`rounded-full px-3 py-1 text-xs transition border ${selectedStagione === st ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
+                      className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${selectedStagione === st ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
                       {st || 'Tutte le stagioni'}
                     </button>
                   ))}
                   {[0, 4, 5].map((n) => (
                     <button key={n} type="button" onClick={() => setMinStelle(n)}
                       style={minStelle === n ? { backgroundColor: aura.primary } : { borderColor: `${aura.primary}35` }}
-                      className={`rounded-full px-3 py-1 text-xs transition border ${minStelle === n ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
+                      className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${minStelle === n ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
                       {n === 0 ? 'Tutte le stelle' : `${n}+ stelle`}
                     </button>
                   ))}
                   <button type="button" onClick={() => setSoloComplete(!soloComplete)}
                     style={soloComplete ? { backgroundColor: aura.primary } : { borderColor: `${aura.primary}35` }}
-                    className={`rounded-full px-3 py-1 text-xs transition border ${soloComplete ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
+                    className={`rounded-full px-3 py-1.5 min-h-[36px] text-xs transition border ${soloComplete ? 'text-[#08060C] font-bold border-transparent' : 'bg-[#0E0A16] text-[#B8A9C9] hover:text-white'}`}>
                     Solo schede complete
                   </button>
                 </div>

@@ -143,3 +143,26 @@ test('alias in esclusione e filtro livello cuore', () => {
   assert.deepEqual(searchCollection(PROFUMI, { includeNotes: ['davana'], layer: 'cuore' }).map((x) => x.profumo.id), ['g1']);
   assert.equal(searchCollection(PROFUMI, { includeNotes: ['davana'], layer: 'fondo' }).length, 0);
 });
+
+test('revisione avversariale: sangue non matcha Blood Orange, ordine originale, facets lineari', async () => {
+  const { noteFacets } = await import('../lib/potenziamenti.mjs');
+  const soloArancia = [{ id: 'x1', brand: 'Casa', nome: 'Arancia', note_testa: 'Blood Orange', note_cuore: 'Iris', note_fondo: 'Musk', main_accords: 'citrus' }];
+  assert.equal(searchCollection(soloArancia, { q: 'sangue' }).length, 0);
+  assert.equal(searchCollection(soloArancia, { q: 'blood' }).length, 1); // parola vera nella nota
+  const ids = searchCollection(PROFUMI, { sort: 'originale' }).map((x) => x.profumo.id);
+  assert.deepEqual(ids, PROFUMI.map((p) => p.id));
+  const facets = noteFacets([{ note_olfattive: 'Bergamot, Iris' }]);
+  assert.ok(facets.some((f) => f.nota === 'bergamot'));
+});
+test('revisione avversariale: target incompleto nessun simile; B lineare con provenance onesta', () => {
+  const vuoto = PROFUMI.find((p) => p.id === 'm7');
+  const out = similarHonest(vuoto, PROFUMI);
+  assert.equal(out.targetEligible, false);
+  assert.deepEqual(out.results, []);
+  const payload = buildStagingPayload({ brand: 'Casa', officialHost: 'casa.example', now: '2026-12-23T00:00:00Z', candidates: [
+    { nome: 'Lineare', fonte_url: 'https://casa.example/c', note_olfattive: 'Bergamot, Iris, Musk' },
+  ]});
+  const prov = payload.rows[0].fonte_dettagli[0].provenance;
+  assert.equal(prov.length, 1);
+  assert.equal(prov[0].tipo, 'note_dichiarate_senza_livelli');
+});
