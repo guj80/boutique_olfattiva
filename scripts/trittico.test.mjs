@@ -26,9 +26,9 @@ test('matrice: tutte le 12 famiglie trovano 3 schede complete reali per criterio
   }
 });
 
-test('Verde screenshot: accordi green/earthy/mossy/chypre, mai fallback da campo famiglia assente', () => {
-  const rows = ['green', 'earthy', 'mossy', 'chypre'].map((accord, i) => completeRow('Verde', `Casa ${i}`, { main_accords: accord }));
-  assert.equal(selectExactCandidates(rows, { family: 'Verde', pairKey }).length, 4);
+test('Verde screenshot: solo green/green notes, earthy/mossy/chypre non approssimati', () => {
+  const rows = ['green', 'green notes', 'earthy', 'mossy', 'chypre'].map((accord, i) => completeRow('Verde', `Casa ${i}`, { main_accords: accord }));
+  assert.equal(selectExactCandidates(rows, { family: 'Verde', pairKey }).length, 2);
   assert.equal(assessCompleteExact(rows[0]).eligible, true);
 });
 
@@ -67,7 +67,7 @@ test('owned/excluded e combinazioni note AND senza rilassamento silenzioso', () 
 test('negativi audit: placeholder, traduzioni duplicate, vocabolario accordi', () => {
   assert.equal(assessCompleteExact(completeRow('Verde', 'Placeholder', { top_notes: 'Top Notes, Notes', middle_notes: 'Heart Notes', base_notes: 'Base Notes' })).eligible, false);
   assert.equal(assessCompleteExact(completeRow('Verde', 'Tradotte', { top_notes: 'Rose', middle_notes: 'Rosa', base_notes: 'Musk' })).eligible, false);
-  for (const [family, accord] of [['Gourmand','gourmand'],['Ambrata','oriental'],['Agrumata','citrusy'],['Speziata','soft spicy'],['Marina','mineral'],['Gourmand','creamy']]) {
+  for (const [family, accord] of [['Gourmand','gourmand'],['Ambrata','oriental'],['Agrumata','citrusy'],['Speziata','soft spicy'],['Marina','marine'],['Verde','green notes']]) {
     assert.equal(selectExactCandidates([completeRow(family, 'Vocabolario', { main_accords: accord })], { family, pairKey }).length, 1, `${family}/${accord}`);
   }
 });

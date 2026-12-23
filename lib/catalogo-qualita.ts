@@ -16,9 +16,9 @@ export type SheetAssessment = {
   noteLayers: number; accordCount: number; hasFamily: boolean;
   noteState: string; noteClass: string;
 };
-const GENERIC = new Set(['note di testa','note di cuore','note di fondo','top notes','middle notes','base notes','head notes','heart notes']);
+const GENERIC = new Set(['note di testa','note di cuore','note di fondo','top notes','middle notes','base notes','head notes','heart notes','notes','note','unknown','n','a','none','null','-','non dichiarate','non dichiarato']);
 export function parseSheetList(value: unknown): string[] {
-  const items = Array.isArray(value) ? value : String(value || '').split(/[,;|•·]/);
+  const items = Array.isArray(value) ? value : String(value || '').split(/[,;|•·/]|\s+and\s+/i);
   const seen = new Set<string>(); const out: string[] = [];
   for (const item of items) {
     const clean = String(item || '').replace(/\s+/g, ' ').trim();

@@ -129,7 +129,7 @@ export async function POST(req: Request) {
         let query = supabase.from('ultranicchia_import')
           .select('id, brand, nome, concentrazione, famiglia_originale, famiglia_tags, naso, note_testa, note_cuore, note_fondo, immagine_url, dati_completi')
           .order('id', { ascending: true }).range(page * pageSize, page * pageSize + pageSize - 1);
-        if (includeGroups.length > 0) query = query.or(includeGroups[0].flatMap((v) => [`note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`]).join(','));
+        if (includeGroups.length > 0) query = query.or(includeGroups[0].map((v) => v.replace(/[,()"%_\\]/g, ' ').trim()).filter(Boolean).flatMap((v) => [`note_testa.ilike.%${v}%`, `note_cuore.ilike.%${v}%`, `note_fondo.ilike.%${v}%`]).join(','));
         const { data, error } = await query;
         if (error) throw new Error(`Errore query ultranicchia: ${error.message}`);
         const batch = data || []; rows.push(...batch);
@@ -147,28 +147,74 @@ export async function POST(req: Request) {
       return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes), qualita: { candidati: rows.length, eleggibili: valid.length } });
     }
 
-    // Scansione paginata esaustiva: mai fermarsi alla prima pagina se una
-    // categoria manca, mai rilassare famiglia/note/completezza.
-    const rows: any[] = []; const candidates: any[] = []; const pageSize = 1000;
+    // Trittico ripensato per 59k righe: niente scansione sequenziale del
+    // catalogo a ogni click. Tre pool mirati in parallelo (Designer,
+    // Artistico, generale per Nicchia), prefiltro DB su accordo famiglia e
+    // prima nota inclusa, poi verifica esatta in app. Pagine extra solo
+    // per la categoria ancora scoperta. Criteri mai rilassati.
+    const rows: any[] = []; const candidates: any[] = []; const seenIds = new Set<any>(); const seenPairs = new Set<string>();
+    const addBatch = (batch: any[]) => {
+      for (const row of batch) {
+        if (seenIds.has(row.id)) continue;
+        seenIds.add(row.id); rows.push(row);
+      }
+      for (const row of selectExactCandidates(batch, { family: resolvedFamily ?? undefined, includeGroups, excludeGroups, ownedKeys, excludedKeys, pairKey: makeScoutPairKey })) {
+        const pair = makeScoutPairKey(row.brand, row.name);
+        if (!seenPairs.has(pair)) { seenPairs.add(pair); candidates.push(row); }
+      }
+    };
     const categoryCounts = () => {
       const counts: Record<string, number> = { Designer: 0, Nicchia: 0, Artistico: 0 };
       for (const row of candidates) counts[classifyBrand(row.brand)] += 1;
       return counts;
     };
-    for (let page = 0; page < 60; page += 1) {
+    const fetchPool = async (brands: Set<string> | null, page: number, pageSize: number) => {
+      // RPC indicizzata quando la migrazione e' applicata; fallback mirato
+      // sotto finche' il DB non la ha. Errori RPC non mascherano criteri.
+      const rpc = await supabase.rpc('trittico_pool', {
+        p_famiglia: resolvedFamily,
+        p_brands: brands ? Array.from(brands) : null,
+        p_includi: includeGroups,
+        p_escludi: excludeGroups,
+        p_limite: pageSize,
+        p_offset: page * pageSize,
+      });
+      if (!rpc.error && Array.isArray(rpc.data)) return rpc.data;
+      if (rpc.error && !['PGRST202','42883'].includes(String(rpc.error.code || '')) && !/trittico_pool|function.*does not exist|schema cache/i.test(rpc.error.message || '')) throw new Error(`Errore RPC Trittico: ${rpc.error.message}`);
       let query = supabase.from('perfumes')
         .select('id, name, brand, release_year, concentration, rating_count, main_accords, top_notes, middle_notes, base_notes, perfumers, url')
+        .not('main_accords', 'is', null)
         .order('rating_count', { ascending: false, nullsFirst: false }).order('id', { ascending: true })
         .range(page * pageSize, page * pageSize + pageSize - 1);
-      if (includeGroups.length > 0) query = query.or(includeGroups[0].flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`]).join(','));
       if (resolvedFamily && (FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily]) query = query.or((FAMILY_ACCORDS as Record<string,string[]>)[resolvedFamily].map((a: string) => `main_accords.ilike.%${a}%`).join(','));
+      if (includeGroups.length > 0) query = query.or(includeGroups[0].map((v) => v.replace(/[,()"%_\\]/g, ' ').trim()).filter(Boolean).flatMap((v) => [`top_notes.ilike.%${v}%`, `middle_notes.ilike.%${v}%`, `base_notes.ilike.%${v}%`]).join(','));
+      if (brands) query = query.or([...Array.from(brands), "Penhaligon's", "L'Artisan Parfumeur", 'Hermès', 'Chloé', 'Lancôme', 'Frédéric Malle', "État Libre d'Orange"].map((b) => `brand.ilike.${b}`).join(','));
       const { data, error } = await query;
       if (error) throw new Error(`Errore query catalogo: ${error.message}`);
-      const batch = data || []; rows.push(...batch);
-      candidates.push(...selectExactCandidates(batch, { family: resolvedFamily ?? undefined, includeGroups, excludeGroups, ownedKeys, excludedKeys, pairKey: makeScoutPairKey }));
+      return data || [];
+    };
+    const pools = [
+      { key: 'Designer', brands: DESIGNER_BRANDS as Set<string> | null, pageSize: 300, page: 0, exhausted: false },
+      { key: 'Artistico', brands: ARTISTIC_BRANDS as Set<string> | null, pageSize: 300, page: 0, exhausted: false },
+      { key: 'Generale', brands: null as Set<string> | null, pageSize: 1000, page: 0, exhausted: false },
+    ];
+    const first = await Promise.all(pools.map(async (pool) => {
+      const batch = await fetchPool(pool.brands, pool.page, pool.pageSize);
+      pool.page += 1; pool.exhausted = batch.length < pool.pageSize;
+      return batch;
+    }));
+    first.forEach(addBatch);
+    for (let round = 0; round < 5; round += 1) {
       const counts = categoryCounts();
-      if (candidates.length >= 90 && counts.Designer >= 10 && counts.Nicchia >= 10 && counts.Artistico >= 10) break;
-      if (batch.length < pageSize) break;
+      if (counts.Designer >= 3 && counts.Nicchia >= 3 && counts.Artistico >= 3) break;
+      const needed = pools.filter((pool) => !pool.exhausted && (pool.key === 'Generale' ? counts.Nicchia < 3 : counts[pool.key] < 3));
+      if (!needed.length) break;
+      const batches = await Promise.all(needed.map(async (pool) => {
+        const batch = await fetchPool(pool.brands, pool.page, pool.pageSize);
+        pool.page += 1; pool.exhausted = batch.length < pool.pageSize;
+        return batch;
+      }));
+      batches.forEach(addBatch);
     }
 
     const byCategory: Record<string, any[]> = { Designer: [], Nicchia: [], Artistico: [] };
@@ -214,7 +260,7 @@ export async function POST(req: Request) {
         url_foto_vetrina: null,
       };
     });
-    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: (() => { const cats = new Set(picked.map((x) => x.category)); const missingCats = ['Designer','Nicchia','Artistico'].filter((c) => !cats.has(c as ScoutCategory)); const base = avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes); return missingCats.length ? `${base ? `${base} ` : ''}Categorie mancanti per criteri esatti: ${missingCats.join(', ')}.` : base; })(), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: (() => { const cats = new Set(picked.map((x) => x.category)); const missingCats = ['Designer','Nicchia','Artistico'].filter((c) => !cats.has(c as ScoutCategory)); const base = avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes); const bounded = pools.some((pool) => !pool.exhausted); return missingCats.length ? `${base ? `${base} ` : ''}Categorie mancanti per criteri esatti: ${missingCats.join(', ')}.${bounded ? ' Ricerca mirata non esaustiva: tetto pool raggiunto, non dichiaro assenza nel catalogo.' : ''}` : base; })(), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }
