@@ -26,6 +26,10 @@ export interface ScoutProposal {
   categoria: ScoutCategory;
   fonte: 'catalogo' | 'ultranicchia';
   motivo: string;
+  dominanza?: 'dominante' | 'forte' | 'presente' | null;
+  evidenza_famiglia?: string | null;
+  categoria_fonte?: 'lista' | 'esclusione';
+  qualita_dati?: string[];
   url_foto_vetrina: string | null;
 }
 
@@ -78,7 +82,7 @@ export async function collectProposals(filters: ScoutFilters, ownedKeys: string[
   let avviso: string | null = null;
   let qualita: ScoutResponse['qualita'];
   for (let attempt = 0; attempt < 4 && collected.length < 3; attempt += 1) {
-    const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, excludeKeys: Array.from(seen) }) });
+    const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, scoutFamily: resolvedFamily ?? filters.scoutFamily, excludedKeys: Array.from(seen) }) });
     const data = (await res.json()) as ScoutResponse;
     resolvedFamily = data.resolvedFamily ?? resolvedFamily;
     totalMatches = data.totalMatches ?? totalMatches;
@@ -92,6 +96,6 @@ export async function collectProposals(filters: ScoutFilters, ownedKeys: string[
       seen.add(proposalKey(item));
     }
   }
-  if (collected.length < 3 && !avviso) avviso = 'Fallback dichiarato: schede complete insufficienti, nessun profumo senza note aggiunto.';
+  if (collected.length < 3 && !avviso) avviso = `Schede complete verificate insufficienti per criteri esatti: trovate ${collected.length}. Nessun profumo senza note, incompleto o fuori criterio aggiunto.`;
   return { proposals: collected, resolvedFamily, totalMatches, avviso: collected.length < 3 ? avviso : null, qualita };
 }

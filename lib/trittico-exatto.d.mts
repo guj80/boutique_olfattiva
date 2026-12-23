@@ -1,0 +1,10 @@
+export const FAMILY_ACCORDS: Record<string, string[]>;
+export const PURE_FAMILY_NAMES: string[];
+export function assessCompleteExact(row: any): { eligible: boolean; missing: string[]; noteCount: number; layerCount: number; accordCount: number; families: string[]; layers: any };
+export function isCompleteExact(row: any): boolean;
+export function selectExactCandidates(rows: any[], criteria: { family?: string | null; includeGroups?: string[][]; excludeGroups?: string[][]; ownedKeys?: Set<string>; excludedKeys?: Set<string>; pairKey: (brand: any, name: any) => string }): any[];
+export function phraseMatchesExact(text: string, phrase: string): boolean;
+export function familyDominance(row: any, family: string): { tier: 'dominante'|'forte'|'presente'; evidence: string; accordIndex: number; competingBefore: string[]; noteHits: any[]; score: number };
+export function rankExpertCandidates(rows: any[], family: string): { row: any; dominance: ReturnType<typeof familyDominance> }[];
+export function expertShortlist(rows: any[], family: string, size?: number): { row: any; dominance: ReturnType<typeof familyDominance> }[];
+export function dataQualityFlags(row: any): string[];
