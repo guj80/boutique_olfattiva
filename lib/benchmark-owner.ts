@@ -12,6 +12,16 @@ export type BenchmarkOwnerEvidence = {
   aiCallUserIds?: string[] | null;
 };
 
+// Header server per Auth Admin/PostgREST con chiave elevata.
+// Le nuove secret key sb_secret_ non sono JWT: vanno solo in apikey.
+// Inviarle anche come Authorization Bearer puo' far rifiutare la richiesta.
+// Le legacy service_role JWT mantengono apikey + Bearer.
+export function benchmarkAdminHeaders(key: string): Record<string, string> {
+  const clean = (key || '').trim();
+  if (clean.startsWith('sb_secret_')) return { apikey: clean };
+  return { apikey: clean, Authorization: 'Bearer ' + clean };
+}
+
 export function decideBenchmarkOwner(evidence: BenchmarkOwnerEvidence): {
   ok: boolean;
   reason: string;

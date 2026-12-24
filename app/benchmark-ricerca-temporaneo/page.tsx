@@ -183,7 +183,13 @@ export default function BenchmarkRicercaTemporaneo() {
         const verify = await fetch('/api/benchmark-ricerca-temporaneo', {
           method: 'POST', headers: { Authorization: 'Bearer ' + token },
         });
-        if (!verify.ok) { setStato('Accesso riservato al proprietario (HTTP ' + verify.status + ').'); return; }
+        if (!verify.ok) {
+          const detail = await verify.json().catch(() => null);
+          const reason = detail?.reason ? ' Motivo: ' + detail.reason + '.' : '';
+          const diagnostics = detail?.diagnostics ? ' Diagnostica: ' + JSON.stringify(detail.diagnostics) + '.' : '';
+          setStato('Accesso riservato al proprietario (HTTP ' + verify.status + ').' + reason + diagnostics);
+          return;
+        }
         setStato('Benchmark in corso: scarico catalogo reale...');
         const out = await runBenchmark(token, (done, total, cat) => {
           setStato('Benchmark in corso: caso ' + done + '/' + total + ' (' + cat + ')');
