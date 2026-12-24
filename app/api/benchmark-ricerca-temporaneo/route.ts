@@ -39,9 +39,9 @@ export async function POST(req: Request) {
 
   const now = Date.now();
   // Pulizia opportunistica: la mappa resta piccola e temporanea.
-  for (const [key, bucket] of buckets) {
+  buckets.forEach((bucket, key) => {
     if (now - bucket.startedAt >= WINDOW_MS) buckets.delete(key);
-  }
+  });
 
   if (!consume('global', MAX_GLOBAL, now) || !consume('user:' + user.id, MAX_PER_USER, now)) {
     return NextResponse.json(
