@@ -9,14 +9,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-let checkAiBudget;
+let checkAiBudget, issueBenchmarkToken, verifyBenchmarkToken;
 before(async () => {
   const out = mkdtempSync(join(tmpdir(), 'web-cap-'));
-  execFileSync('npx', ['tsc', 'lib/ai-ledger.ts', '--outDir', out,
+  process.env.TAVILY_API_KEY = 'test-only-secret';
+  execFileSync('npx', ['tsc', 'lib/ai-ledger.ts', 'lib/benchmark-token.ts', '--outDir', out,
     '--module', 'commonjs', '--target', 'es2020', '--moduleResolution', 'node',
     '--esModuleInterop', '--skipLibCheck'], { stdio: 'pipe' });
   const mod = await import(pathToFileURL(join(out, 'ai-ledger.js')).href);
   checkAiBudget = mod.checkAiBudget;
+  const tokenMod = await import(pathToFileURL(join(out, 'benchmark-token.js')).href);
+  issueBenchmarkToken = tokenMod.issueBenchmarkToken;
+  verifyBenchmarkToken = tokenMod.verifyBenchmarkToken;
 });
 
 // Supabase finto: conta righe ai_calls per kind secondo i filtri eq/neq.
@@ -32,13 +36,13 @@ function fakeSupabase(counts) {
         limit() { return q; },
         then(resolve) {
           const kindEq = filters.find((f) => f[0] === 'eq' && f[1] === 'kind');
-          const kindNeq = filters.find((f) => f[0] === 'neq' && f[1] === 'kind');
+          const kindNeqs = filters.filter((f) => f[0] === 'neq' && f[1] === 'kind').map((f) => f[2]);
           const scanEq = filters.find((f) => f[0] === 'eq' && f[1] === 'scan_id');
           let count = 0;
           if (scanEq) count = 0;
           else if (kindEq) count = counts[kindEq[2]] || 0;
-          else if (kindNeq) count = Object.entries(counts)
-            .filter(([k]) => k !== kindNeq[2]).reduce((a, [, v]) => a + v, 0);
+          else if (kindNeqs.length) count = Object.entries(counts)
+            .filter(([k]) => !kindNeqs.includes(k)).reduce((a, [, v]) => a + v, 0);
           else count = Object.values(counts).reduce((a, v) => a + v, 0);
           resolve({ count, data: [], error: null });
         },
@@ -68,9 +72,49 @@ test('IA libera anche con web al tetto 100', async () => {
 
 test('identity: bloccato dai tetti = sconosciuto, mai assente', () => {
   const src = readFileSync('app/api/identity/route.ts', 'utf8');
-  assert.ok(src.includes("{scope:'web'}"));
+  assert.ok(src.includes(":{scope:'web'}"));
   assert.ok(src.includes("stato:found.candidati.length?found.stato:'sconosciuto'"));
   assert.ok(src.includes('Non vuol dire assente'));
   const scanner = readFileSync('app/scanner/page.tsx', 'utf8');
   assert.ok(scanner.includes("'Non verificabile ora'"));
+});
+
+
+test('benchmark budget separato: libero con web produzione a 100, cap proprio 48', async () => {
+  const sb = fakeSupabase({ 'identity-web-fallback': 100, 'identity-web-benchmark': 47 });
+  const run = scan();
+  const bench = await checkAiBudget(sb, 'u3', run, { scope: 'benchmark', maxScanCalls: 48 });
+  assert.equal(bench.ok, true);
+  const prod = await checkAiBudget(sb, 'u3', scan(), { scope: 'web' });
+  assert.equal(prod.ok, false);
+  const exhausted = fakeSupabase({ 'identity-web-fallback': 0, 'identity-web-benchmark': 48 });
+  const blocked = await checkAiBudget(exhausted, 'u4', scan(), { scope: 'benchmark', maxScanCalls: 48 });
+  assert.equal(blocked.ok, false);
+});
+
+test('benchmark non consuma cap IA generativa', async () => {
+  const sb = fakeSupabase({ 'identity-photo': 3, 'identity-web-fallback': 100, 'identity-web-benchmark': 48 });
+  const ai = await checkAiBudget(sb, 'u5', scan());
+  assert.equal(ai.ok, true);
+});
+
+test('token benchmark firmato: utente/run/scadenza/manomissione', () => {
+  const run = scan();
+  const token = issueBenchmarkToken('u6', run, 1000);
+  assert.ok(token);
+  assert.deepEqual(verifyBenchmarkToken(token, 'u6', 2000), { ok: true, runId: run, budget: 48 });
+  assert.equal(verifyBenchmarkToken(token, 'altro', 2000).ok, false);
+  assert.equal(verifyBenchmarkToken(token, 'u6', 1000 + 16 * 60 * 1000).ok, false);
+  assert.equal(verifyBenchmarkToken(token.slice(0, -1) + 'x', 'u6', 2000).ok, false);
+  assert.equal(verifyBenchmarkToken('flag-client', 'u6', 2000).ok, false);
+});
+
+test('identity: benchmark solo token server, kind separato, invalido 403', () => {
+  const src = readFileSync('app/api/identity/route.ts', 'utf8');
+  assert.ok(src.includes('verifyBenchmarkToken(body.benchmarkToken,userId)'));
+  assert.ok(src.includes("{scope:'benchmark',maxScanCalls:benchmarkRun.budget}"));
+  assert.ok(src.includes('kind:benchmarkRun?BENCHMARK_WEB_KIND'));
+  assert.ok(src.includes("status:403"));
+  const route = readFileSync('app/api/benchmark-ricerca-temporaneo/route.ts', 'utf8');
+  assert.ok(route.includes('issueBenchmarkToken(user.id, runId)'));
 });
