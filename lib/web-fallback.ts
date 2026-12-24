@@ -38,9 +38,34 @@ export function webFallbackDomains(brandHint: string): string[] {
   return official ? [official, ...base] : [...OFFICIAL_HOSTS, ...base];
 }
 
+const ACRONYMS = new Set(['mac', 'ysl', 'ck', 'mv3']);
 function titleCase(s: string): string {
   return s.split(' ').filter(Boolean)
-    .map((w) => (w.length <= 3 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(' ');
+    .map((w) => {
+      const f = foldPerfumeText(w);
+      if (ACRONYMS.has(f) || /^[a-z]{1,3}\d+$/.test(f)) return w.toUpperCase();
+      return w[0].toUpperCase() + w.slice(1);
+    }).join(' ');
+}
+
+// Maison multi-parola note: il confine brand/nome nello slug rivenditore
+// non si indovina dalla prima parola (Ex Nihilo non è brand "EX").
+const KNOWN_BRANDS = [
+  'Ex Nihilo', 'Maison Crivelli', 'Maison Francis Kurkdjian', 'Parfums de Marly',
+  'Lorenzo Pazzaglia', 'Francesca Bianchi', 'Stephane Humbert Lucas',
+  'Filippo Sorcinelli', 'Meo Fusciuni', 'Masque Milano', 'Zoologist Perfumes',
+  "L'Artisan Parfumeur", 'Acqua di Parma', 'Tom Ford', 'Initio Parfums Prives',
+  'Frederic Malle', 'Profumum Roma', 'Serge Lutens', 'Le Labo',
+  'Theodoros Kalotinis', 'Arcana Wildcraft', 'Baronessa Cali', 'Narciso Rodriguez',
+];
+function knownBrandAt(tokens: string[], atStart: boolean): string[] | null {
+  let best: string[] | null = null;
+  for (const brand of KNOWN_BRANDS) {
+    const bt = extractSearchTokens(brand);
+    const slice = atStart ? tokens.slice(0, bt.length) : tokens.slice(-bt.length);
+    if (bt.length && slice.join(' ') === bt.join(' ') && (!best || bt.length > best.length)) best = bt;
+  }
+  return best;
 }
 
 /** Brand/nome dallo slug Fragrantica/Parfumo: .../Brand/Nome-123.html */
@@ -61,6 +86,7 @@ export function parseReferenceSlug(url: string): { brand: string; nome: string }
 
 function coverage(queryTokens: string[], candTokens: string[]) {
   let covered = 0, fuzzy = 0;
+  const missing: string[] = [];
   for (const q of queryTokens) {
     let best: 'exact' | 'fuzzy' | null = null;
     for (const c of candTokens) {
@@ -69,8 +95,9 @@ function coverage(queryTokens: string[], candTokens: string[]) {
       if (m === 'fuzzy') best = 'fuzzy';
     }
     if (best) { covered++; if (best === 'fuzzy') fuzzy++; }
+    else missing.push(q);
   }
-  return { covered, fuzzy };
+  return { covered, fuzzy, missing };
 }
 
 /**
@@ -93,38 +120,61 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       sourceType = allowed.sourceType === 'casa' ? 'casa' : 'rivenditore';
       nome = allowed.nome;
       brand = allowed.brand || '';
-      if (!brand) {
-        // Rivenditore: slug intero; maison = token query non nel nome, se resta.
-        const slugTokens = extractSearchTokens(nome);
-        const nameTokens = new Set(slugTokens);
-        const rest = queryTokens.filter((t) => !nameTokens.has(t));
-        if (rest.length) {
-          brand = titleCase(rest.join(' '));
-          nome = titleCase(slugTokens.filter((t) => !rest.includes(t)).join(' ')) || nome;
+      // Token slug veri, numeri inclusi: "overture-41" non perde il 41
+      // (bug benchmark: brand "41", nome "Amouage Overture").
+      const lastSeg = (() => {
+        try { return decodeURIComponent(new URL(r.url).pathname.split('/').filter(Boolean).pop() || ''); }
+        catch { return ''; }
+      })();
+      const slugTokens = extractSearchTokens(lastSeg.replace(/[-_+]/g, ' '));
+      if (brand) {
+        const brandTokens = extractSearchTokens(brand);
+        const nameTokens = slugTokens.filter((t) => !brandTokens.includes(t));
+        if (nameTokens.length && nameTokens.some((t) => /\d/.test(t))) nome = titleCase(nameTokens.join(' '));
+      } else {
+        const titleParts = (r.title || '').split(/\s*[|\u2013\u2014]\s*|\s+-\s+/)
+          .map((x) => extractSearchTokens(x)).filter((x) => x.length);
+        const knownStart = knownBrandAt(slugTokens, true);
+        const knownEnd = knownBrandAt(slugTokens, false);
+        const queryAt = slugTokens.join(' ').indexOf(queryTokens.join(' '));
+        const rest = queryTokens.filter((t) => !slugTokens.includes(t));
+        if (knownStart && slugTokens.length > knownStart.length) {
+          brand = titleCase(knownStart.join(' '));
+          nome = titleCase(slugTokens.slice(knownStart.length).join(' '));
+        } else if (knownEnd && slugTokens.length > knownEnd.length) {
+          brand = titleCase(knownEnd.join(' '));
+          nome = titleCase(slugTokens.slice(0, -knownEnd.length).join(' '));
+        } else if (queryAt > 0) {
+          // Solo nome nello slug con maison prima: fugazzi-angel-dust.
+          const before = slugTokens.slice(0, slugTokens.join(' ').slice(0, queryAt).split(' ').filter(Boolean).length);
+          if (before.length) { brand = titleCase(before.join(' ')); nome = titleCase(queryTokens.join(' ')); }
+        } else if (queryAt === 0 && slugTokens.length === queryTokens.length + 1) {
+          // Solo nome con maison dopo: angel-dust-fugazzi. Suffisso lungo
+          // ignoto è variante del nome (Angel Dust Vanilla Haze), non maison.
+          brand = titleCase(slugTokens.slice(queryTokens.length).join(' '));
+          nome = titleCase(queryTokens.join(' '));
+        } else if (rest.length) {
+          // Maison mai inventata dai token query assenti nello slug:
+          // serve un segmento titolo esplicito che la dichiari.
+          const titleBrand = titleParts.find((p) => p.join(' ') === rest.join(' '));
+          if (titleBrand && slugTokens.length) {
+            brand = titleCase(titleBrand.join(' '));
+            nome = titleCase(slugTokens.join(' '));
+          }
         } else if (slugTokens.length > 1 && slugTokens[0] === queryTokens[0]) {
-          // Slug rivenditore "maison-nome" (es. fugazzi-angel-dust): la
-          // maison e' il prefisso della query, MAI l'ultima parola del nome
-          // (bug 24 dic: brand "Dust", nome "Fugazzi Angel").
-          // Maison = prima parola, salvo titolo rivenditore con separatore
-          // esplicito "Maison - Nome" / "Nome | Maison" che dichiara il
-          // confine (maison multi-parola senza inventare).
           brand = titleCase(slugTokens[0]);
           nome = titleCase(slugTokens.slice(1).join(' '));
-          const titleParts = (r.title || '').split(/\s*[|\u2013\u2014]\s*|\s+-\s+/).map((x) => extractSearchTokens(x)).filter((x) => x.length);
           for (const part of titleParts) {
-            const rest = slugTokens.slice(part.length);
-            if (part.length > 1 && rest.length >= 1
+            const after = slugTokens.slice(part.length);
+            if (part.length > 1 && after.length >= 1
               && part.join(' ') === slugTokens.slice(0, part.length).join(' ')
               && part.every((t) => queryTokens.includes(t))) {
               brand = titleCase(part.join(' '));
-              nome = titleCase(rest.join(' '));
+              nome = titleCase(after.join(' '));
               break;
             }
           }
         } else if (slugTokens.length > 1 && slugTokens[slugTokens.length - 1] === queryTokens[0]) {
-          // Slug rivenditore "nome-maison" (es. angel-dust-fugazzi): maison
-          // in coda solo se e' la prima parola della query (brand+nome),
-          // non una parola qualsiasi del nome.
           brand = titleCase(slugTokens[slugTokens.length - 1]);
           nome = titleCase(slugTokens.slice(0, -1).join(' '));
         }
@@ -139,6 +189,10 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     // Copertura piena della query, oppure nome esatto con query solo nome.
     const nameExact = foldPerfumeText(nome) === foldPerfumeText(query);
     if (cov.covered < queryTokens.length && !nameExact) continue;
+    // Soglia identità web: token lungo/numerico assente o più di un typo
+    // = altro profumo, non ipotesi plausibile (assenti veri, Baronessa).
+    if (cov.missing.some((t) => t.length >= 5 || /\d/.test(t))) continue;
+    if (cov.fuzzy > 1) continue;
     const conc = allowed.ok ? allowed.concentrazione : extractRequestedConcentrationHint(r.url.replace(/[-_]/g, ' ')) || null;
     const key = `${foldPerfumeText(brand)}::${foldPerfumeText(nome)}::${concentrationBucket(conc || '')}::${sourceType}`;
     if (seen.has(key)) continue;
@@ -179,7 +233,7 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     identitySeen.add(k);
     deduped.push(c);
   }
-  return deduped.slice(0, 3);
+  return deduped.slice(0, 6);
 }
 
 export interface WebFallbackOutcome {

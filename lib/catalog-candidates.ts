@@ -14,7 +14,7 @@ export interface CatalogCandidate {
   id: string; source: 'ultranicchia' | 'catalogo' | 'collezione';
   brand: string; nome: string; concentrazione: string | null; anno: number | null;
   score: number; motivo: string; differenze: string[]; brandDalCatalogo: boolean;
-  conflittoConcentrazione: boolean;
+  conflittoConcentrazione: boolean; tokenExtra?: number;
 }
 export interface CandidateResult { candidati: CatalogCandidate[]; stato: CandidateState; motivoStato: string; }
 export interface CandidateRow { id: unknown; brand: unknown; nome: unknown; concentrazione?: unknown; anno?: unknown; source: CatalogCandidate['source']; }
@@ -47,7 +47,8 @@ export function tokenMatch(query: string, candidate: string): 'exact' | 'fuzzy' 
   if (!query || !candidate) return null;
   if (query === candidate) return 'exact';
   const min = Math.min(query.length, candidate.length);
-  if (min >= 5 && editDistance(query, candidate) <= (min >= 9 ? 2 : 1)) return 'fuzzy';
+  if (min >= 4 && Math.max(query.length, candidate.length) >= 5 &&
+    editDistance(query, candidate) <= (min >= 9 ? 2 : 1)) return 'fuzzy';
   return null;
 }
 
@@ -72,6 +73,7 @@ function tokenCoverage(queryTokens: string[], candTokens: string[]) {
 const BRAND_SUFFIXES = new Set(['fragrances', 'fragrance', 'perfumes', 'parfums', 'profumi']);
 const BRAND_ALIASES: Record<string, string> = {
   mfk: 'maison francis kurkdjian',
+  mac: 'm a c',
 };
 
 /** Maison canonica per confronto: via suffissi generici, alias dichiarati. */
@@ -105,43 +107,72 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
     const bucket = concentrationBucket(conc || '');
     const brandTokens = extractSearchTokens(b);
     const candNameTokens = extractSearchTokens(n);
-    const fullTokens = [...brandTokens, ...candNameTokens];
-    const exactBrand = Boolean(canonBrand && canonicalBrand(b) === canonBrand);
+    // Sigle puntate: "M.A.C" deve combaciare con il token query "mac".
+    const brandCompact = fb.replace(/\s/g, '');
+    const compactToken = brandCompact.length >= 2 && (brandTokens.length !== 1 || brandTokens[0] !== brandCompact)
+      ? [brandCompact] : [];
+    const fullTokens = [...brandTokens, ...compactToken, ...candNameTokens];
+    const exactBrand = Boolean(canonBrand && (canonicalBrand(b) === canonBrand ||
+      canonicalBrand(b).replace(/\s/g, '') === canonBrand.replace(/\s/g, '')));
     const brandInQuery = !fBrand && brandTokens.length > 0 &&
-      tokenCoverage(brandTokens, queryTokens).covered === brandTokens.length;
+      (tokenCoverage(brandTokens, queryTokens).covered === brandTokens.length ||
+        queryTokens.includes(brandCompact));
     const nameCov = tokenCoverage(candNameTokens, nameTokens);
     const queryCov = tokenCoverage(queryTokens, fullTokens);
+    const extraTokens = [...brandTokens, ...candNameTokens]
+      .filter((t) => !queryTokens.some((q) => tokenMatch(q, t))).length;
+    const exactTokenSet = queryCov.covered === queryTokens.length && extraTokens === 0;
+    // Apostrofi/particelle contano nell'identità: For Her L'Eau ≠ For Her.
+    const rawQuery = fNome.split(' ').filter(Boolean).sort().join(' ');
+    const rawCand = `${fb} ${fn}`.split(' ').filter(Boolean).sort().join(' ');
+    const exactRawTokenSet = !fBrand && rawQuery === rawCand;
     const exactName = fn === fNome;
     const exactFull = `${fb} ${fn}` === fNome || (Boolean(fBrand) && exactBrand && exactName);
     const sim = similarity(fn, fNome);
 
     let score = 0; const motivi: string[] = []; const differenze: string[] = [];
-    if (exactFull) { score = 90; motivi.push('maison e nome identici'); }
-    else if (fBrand && exactBrand && candNameTokens.length > 0 && nameCov.covered === candNameTokens.length) {
-      score = nameCov.fuzzy ? 78 : 84;
+    if (exactFull || exactRawTokenSet) { score = 94; motivi.push('maison e nome identici'); }
+    else if (exactTokenSet && queryTokens.length > 1) {
+      score = queryCov.fuzzy ? 84 : 92;
+      motivi.push(queryCov.fuzzy ? 'maison e nome presenti con grafia vicina' : 'maison e nome identici, ordine libero');
+      if (queryCov.fuzzy) differenze.push(diffLabel(nome, `${b} ${n}`));
+    } else if (fBrand && exactBrand && candNameTokens.length > 0 && nameCov.covered === candNameTokens.length) {
+      score = (nameCov.fuzzy ? 78 : 84) - Math.min(8, extraTokens * 2);
       motivi.push(nameCov.fuzzy ? 'maison identica, nome con grafia vicina' : 'maison identica, nome contenuto nella ricerca');
       if (nameCov.fuzzy) differenze.push(diffLabel(nome, n));
     } else if (fBrand && exactBrand && nameTokens.length > 0 && tokenCoverage(nameTokens, candNameTokens).covered === nameTokens.length) {
-      score = 80; motivi.push('maison identica, parole del nome presenti');
+      score = 80 - Math.min(8, extraTokens * 2); motivi.push('maison identica, parole del nome presenti');
     } else if (!fBrand && queryTokens.length > 1 && queryCov.covered === queryTokens.length) {
-      score = queryCov.fuzzy ? 76 : 86;
+      score = (queryCov.fuzzy ? 76 : 86) - Math.min(12, extraTokens * 4);
       motivi.push(queryCov.fuzzy ? 'maison e nome presenti con grafia vicina' : 'maison e nome presenti, ordine libero');
       if (queryCov.fuzzy) differenze.push(diffLabel(nome, `${b} ${n}`));
     } else if (exactName) {
-      score = fBrand ? 60 : 85; motivi.push('nome identico');
+      score = fBrand ? 60 : 90; motivi.push('nome identico');
     } else if (!fBrand && candNameTokens.length > 0 && nameCov.covered === candNameTokens.length && queryTokens.length > candNameTokens.length) {
       score = 56; motivi.push('nome identico, maison diversa da quella scritta');
       differenze.push(`maison catalogo “${b}”: verifica che sia quella che cercavi`);
     } else if ((exactBrand || brandInQuery) && queryTokens.length > 1) {
       score = 55; motivi.push('della maison scritta, nome diverso');
       differenze.push(`nome catalogo “${n}” diverso da quello scritto`);
-    } else if (exactBrand || brandInQuery || (queryTokens.length === 1 && tokenCoverage(queryTokens, brandTokens).covered === 1)) {
-      score = 55; motivi.push('della maison cercata, scegli la creazione');
+    } else if (exactBrand || brandInQuery || (queryTokens.length === 1 && tokenCoverage(queryTokens, fullTokens).covered === 1)) {
+      // Maison sola: maison esatta prima delle maison che contengono
+      // soltanto la parola cercata (Câline/Comin ambigue nel benchmark).
+      const maisonEsatta = queryTokens.length === 1 &&
+        (canonicalBrand(b) === canonicalBrand(nome) || brandCompact === queryTokens[0]);
+      score = maisonEsatta ? 72 : 58; motivi.push('della maison cercata, scegli la creazione');
     } else if (sim >= 0.72 && fNome.length >= 5) {
       score = Math.round(sim * 62); motivi.push(`nome simile (${Math.round(sim * 100)}%)`); differenze.push(diffLabel(nome, n));
     } else if (nameTokens.length > 0 && tokenCoverage(nameTokens, candNameTokens).covered === nameTokens.length) {
       score = 58; motivi.push('tutte le parole del nome presenti');
     } else continue;
+
+    // Soglia identità: un token lungo/numerico scritto e assente nel
+    // candidato non è un'ipotesi debole da mostrare, è un altro profumo.
+    // Gli assenti veri devono dare nessuno, non candidati plausibili.
+    const missingDiscriminating = queryCov.missing.filter((t) => t.length >= 5 || /\d/.test(t));
+    if (queryTokens.length > 1 && missingDiscriminating.length > 0) continue;
+    if (queryTokens.length > 1 && queryCov.missing.length > 1) continue;
+    if (queryTokens.length > 1 && queryCov.missing.length === 1 && score < 70) continue;
 
     if (fBrand && !exactBrand) {
       score -= exactName ? 4 : 40;
@@ -164,6 +195,7 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
       concentrazione: conc, anno: typeof row.anno === 'number' ? row.anno : null,
       score, motivo: motivi.join('; '), differenze,
       brandDalCatalogo: !fBrand && !brandInQuery, conflittoConcentrazione: conflitto,
+      tokenExtra: extraTokens,
     };
     const key = `${fb}::${fn}::${bucket}`;
     const old = byKey.get(key);
@@ -172,8 +204,9 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
   }
 
   const candidati = Array.from(byKey.values())
-    .sort((a, b) => b.score - a.score || a.brand.localeCompare(b.brand) || a.nome.localeCompare(b.nome))
-    .slice(0, 3);
+    .sort((a, b) => b.score - a.score || (a.tokenExtra || 0) - (b.tokenExtra || 0) ||
+      a.brand.localeCompare(b.brand) || a.nome.localeCompare(b.nome))
+    .slice(0, 6);
   if (!candidati.length) return { candidati, stato: 'nessuno', motivoStato: 'Nessun candidato sopra soglia: scheda manuale o nuova ricerca.' };
   const top = candidati[0], second = candidati[1];
   const topExact = foldPerfumeText(top.nome) === fNome || `${foldPerfumeText(top.brand)} ${foldPerfumeText(top.nome)}` === fNome ||
@@ -192,7 +225,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 export async function findCatalogCandidateResult(supabase: any, brand: string, nome: string, concentrazione?: string | null): Promise<CandidateResult> {
   if (!supabase || (!nome.trim() && !brand.trim())) return evaluateCatalogCandidates([], brand, nome, concentrazione);
-  const tokens = Array.from(new Set(extractSearchTokens(`${brand} ${nome}`))).slice(0, 5);
+  const tokens = Array.from(new Set(extractSearchTokens(`${brand} ${nome}`))).slice(0, 8);
   if (!tokens.length) return evaluateCatalogCandidates([], brand, nome, concentrazione);
   const anchor = [...tokens].sort((a, b) => b.length - a.length)[0];
 
@@ -206,18 +239,26 @@ export async function findCatalogCandidateResult(supabase: any, brand: string, n
     .map((n) => tokens.slice(-n).map(ilikePattern).join(' '));
   // Stem dell'ancora: un typo con consonante caduta nell'ancora ("Sauvge")
   // non combacia col pattern pieno; lo stem iniziale sì, post-filtro decide.
+  // Pattern con % dopo 3 lettere: lettera caduta in mezzo (cretions).
   const anchorStem = anchor.slice(0, Math.max(4, anchor.length - 2));
+  const anchorFuzzy = anchor.length >= 6 ? `${ilikePattern(anchor.slice(0, 3))}%${ilikePattern(anchor.slice(3))}` : anchorStem;
   const perTable = async (table: string, select: string, bf: string, nf: string, andLimit: number, anchorLimit: number) => {
-    const orToken = (t: string) => `${bf}.ilike.%${ilikePattern(t)}%,${nf}.ilike.%${ilikePattern(t)}%`;
-    const [andRes, anchorRes, brandRes, exactRes, stemRes] = await Promise.all([
+    const orToken = (t: string) => {
+      const acronym = /^[a-z]{2,4}$/.test(t) ? `,${bf}.ilike.%${t.split('').join('%')}%` : '';
+      return `${bf}.ilike.%${ilikePattern(t)}%,${nf}.ilike.%${ilikePattern(t)}%${acronym}`;
+    };
+    const brandExactPatterns = [tokens.join(' '), tokens.join('%')].map((p) =>
+      p.split(/([ %])/).map((x) => (x === ' ' || x === '%' ? x : ilikePattern(x))).join(''));
+    const [andRes, anchorRes, brandRes, exactRes, stemRes, brandExactRes] = await Promise.all([
       run(table, select, bf, nf, (q: any) => tokens.reduce((acc: any, t: string) => acc.or(orToken(t)), q), andLimit),
       run(table, select, bf, nf, (q: any) => q.or(orToken(anchor)), anchorLimit),
       run(table, select, bf, nf, (q: any) => q.ilike(bf, `%${ilikePattern(tokens[0])}%`), anchorLimit),
       run(table, select, bf, nf, (q: any) => q.or(exactNamePatterns.map((p) => `${nf}.ilike.${p}`).join(',')), 120),
-      run(table, select, bf, nf, (q: any) => q.or(`${bf}.ilike.%${ilikePattern(anchorStem)}%,${nf}.ilike.%${ilikePattern(anchorStem)}%`), anchorLimit),
+      run(table, select, bf, nf, (q: any) => q.or(`${bf}.ilike.%${ilikePattern(anchorStem)}%,${nf}.ilike.%${ilikePattern(anchorStem)}%,${bf}.ilike.%${anchorFuzzy}%,${nf}.ilike.%${anchorFuzzy}%`), anchorLimit),
+      run(table, select, bf, nf, (q: any) => q.or(brandExactPatterns.map((p) => `${bf}.ilike.${p}`).join(',')), 120),
     ]);
     const seen = new Map<string, any>();
-    for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(brandRes.data || []), ...(exactRes.data || []), ...(stemRes.data || [])])
+    for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(brandRes.data || []), ...(exactRes.data || []), ...(stemRes.data || []), ...(brandExactRes.data || [])])
       if (r && r.id !== undefined) seen.set(String(r.id), r);
     return Array.from(seen.values());
   };

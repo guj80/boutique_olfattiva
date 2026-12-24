@@ -73,7 +73,12 @@ export async function POST(req:Request){
   // tetti ai_calls prima, registro dopo, dichiarata nella risposta.
   // La ricerca DB resta zero IA; il fallback non lo è e non finge di esserlo.
   const topScore=found.candidati[0]?.score||0;
-  if(mode==='manual'&&(found.stato==='nessuno'||topScore<70)){
+  // Solo nome con omonimi esatti di più maison: il catalogo plausibile
+  // non blocca il fuori DB dichiarato (Angel Dust: Fugazzi fuori DB).
+  const soloNomeOmonimi=!identita.brand_leggibile&&new Set(found.candidati
+    .filter((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase())
+    .map((c:any)=>c.brand.toLowerCase())).size>=2;
+  if(mode==='manual'&&(found.stato==='nessuno'||topScore<70||soloNomeOmonimi)){
     const query=[identita.brand_leggibile,identita.nome_leggibile].filter(Boolean).join(' ').trim();
     const budget=await checkAiBudget(supabase,userId,scanId);
     ledger=budget.ledger;
@@ -82,7 +87,13 @@ export async function POST(req:Request){
       const web=await searchWebFallback(query,identita.brand_leggibile||query.split(' ')[0]||'');
       await logAiCall(supabase,{userId,scanId,kind:'identity-web-fallback',role:'altro',reason:'fallback fuori catalogo ricerca a mano',provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':found.stato});
       if(web.candidati.length){
-        const candidati=[...found.candidati,...web.candidati].sort((a:any,b:any)=>b.score-a.score).slice(0,3);
+        const chiave=(c:any)=>`${String(c.brand).toLowerCase()}::${String(c.nome).toLowerCase()}::${String(c.concentrazione||'').toLowerCase()}`;
+        const viste=new Set(found.candidati.map(chiave));
+        const webNuovi=web.candidati.filter((c:any)=>!viste.has(chiave(c)));
+        const candidati=[...found.candidati,...webNuovi].sort((a:any,b:any)=>b.score-a.score).slice(0,6);
+        // L'ipotesi fuori DB esatta non viene tagliata dagli omonimi catalogo.
+        const fuoriEsatto=webNuovi.find((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase());
+        if(fuoriEsatto&&!candidati.includes(fuoriEsatto)) candidati[candidati.length-1]=fuoriEsatto;
         return response({scanId,mode,identita,candidati,stato:'plausibile',motivoStato:web.motivo,source:{type:'manual',label:'DB zero IA + fallback web dichiarato'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});
       }
       return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:`${found.motivoStato} ${web.motivo}`,source:{type:'manual',label:'DB zero IA + fallback web dichiarato'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});

@@ -95,7 +95,7 @@ export function extractSearchTokens(target: string): string[] {
     .split(' ')
     .map((w) => w.replace(/[^a-z0-9]/g, '').slice(0, 30))
     .filter((w) => (w.length >= 2 || /^\d+$/.test(w)) && !SEARCH_STOPWORDS.has(w))
-    .slice(0, 5);
+    .slice(0, 8);
 }
 
 /**
@@ -178,8 +178,12 @@ export async function resolveCatalogPerfume(
     .filter((n) => n <= tokens.length)
     .map((n) => tokens.slice(-n).map(ilikePattern).join(' '));
   const anchorStem = anchor.slice(0, Math.max(4, anchor.length - 2));
+  const anchorFuzzy = anchor.length >= 6 ? `${ilikePattern(anchor.slice(0, 3))}%${ilikePattern(anchor.slice(3))}` : anchorStem;
   const fetchTable = async (table: string, nameField: string, limit: number) => {
-    const orToken = (t: string) => `brand.ilike.%${ilikePattern(t)}%,${nameField}.ilike.%${ilikePattern(t)}%`;
+    const orToken = (t: string) => {
+      const acronym = /^[a-z]{2,4}$/.test(t) ? `,brand.ilike.%${t.split('').join('%')}%` : '';
+      return `brand.ilike.%${ilikePattern(t)}%,${nameField}.ilike.%${ilikePattern(t)}%${acronym}`;
+    };
     const run = (build: (q: any) => any, lim: number) =>
       withTimeout(Promise.resolve(build(supabase.from(table).select('*')).order(nameField, { ascending: true }).limit(lim)), 3500)
         .catch(() => ({ data: [] as any[] }));
@@ -187,7 +191,7 @@ export async function resolveCatalogPerfume(
       run((q: any) => tokens.reduce((acc: any, t: string) => acc.or(orToken(t)), q), limit),
       run((q: any) => q.or(orToken(anchor)), limit),
       run((q: any) => q.or(exactNamePatterns.map((p) => `${nameField}.ilike.${p}`).join(',')), 120),
-      run((q: any) => q.or(`brand.ilike.%${ilikePattern(anchorStem)}%,${nameField}.ilike.%${ilikePattern(anchorStem)}%`), limit),
+      run((q: any) => q.or(`brand.ilike.%${ilikePattern(anchorStem)}%,${nameField}.ilike.%${ilikePattern(anchorStem)}%,brand.ilike.%${anchorFuzzy}%,${nameField}.ilike.%${anchorFuzzy}%`), limit),
     ]);
     const seen = new Map<string, any>();
     for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(exactRes.data || []), ...(stemRes.data || [])])
@@ -204,7 +208,7 @@ export async function resolveCatalogPerfume(
 
   for (const row of ultraRes.data || []) {
     const full = foldPerfumeText(`${row.brand || ''} ${row.nome || ''}`);
-    const fullTokens = full.split(' ').filter(Boolean);
+    const fullTokens = [...full.split(' ').filter(Boolean), foldPerfumeText(row.brand || '').replace(/\s/g, '')];
     if (!tokens.every((t) => fullTokens.some((c) => tokenEq(t, c)))) continue;
 
     const rowBucket = concentrationBucket(row.concentrazione);
@@ -240,7 +244,7 @@ export async function resolveCatalogPerfume(
 
   for (const row of catRes.data || []) {
     const full = foldPerfumeText(`${row.brand || ''} ${row.name || ''}`);
-    const fullTokens = full.split(' ').filter(Boolean);
+    const fullTokens = [...full.split(' ').filter(Boolean), foldPerfumeText(row.brand || '').replace(/\s/g, '')];
     if (!tokens.every((t) => fullTokens.some((c) => tokenEq(t, c)))) continue;
 
     const rowBucket = concentrationBucket(row.concentration);
