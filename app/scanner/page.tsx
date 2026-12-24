@@ -26,6 +26,7 @@ import { PageHeader } from '@/components/Logo';
 import { BottlePedestal } from '@/components/BottleImage';
 import { useAura, resolveAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
+import { motion, useReducedMotion } from 'framer-motion';
 import { processBottleImage, uploadProcessedBottle } from '@/lib/bottle-pipeline';
 
 type CatalogHit = {
@@ -115,6 +116,31 @@ function slugifyFilePart(value: string): string {
     .slice(0, 48);
 }
 
+// Fragrantica/Parfumo non sono fonti ufficiali ammesse per la verifica
+// (lib/source-policy.ts li blocca): restano solo riferimenti personali
+// dichiarati. Il messaggio lo dice sotto il campo, senza toast coprente.
+function declaredSourceLabel(rawUrl: string): string | null {
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'fragrantica.com' || host.endsWith('.fragrantica.com')) return 'Fragrantica';
+    if (host === 'parfumo.com' || host.endsWith('.parfumo.com')) return 'Parfumo';
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function linkErrorMessage(rawUrl: string, serverMessage?: string): string {
+  const declared = declaredSourceLabel(rawUrl);
+  if (declared) {
+    return `${declared} non è fonte ufficiale per la verifica: solo riferimento personale dichiarato. Usa link casa/rivenditore autorizzato o Ricerca.`;
+  }
+  return (
+    serverMessage?.trim() ||
+    'Link non verificato: serve https della casa o di un rivenditore autorizzato, oppure usa Ricerca.'
+  );
+}
+
 async function lookupExistingBottleUrl(brand: string, nome: string): Promise<string | null> {
   if (!brand.trim() || !nome.trim()) return null;
   try {
@@ -150,6 +176,7 @@ export default function ScannerPage() {
   const bottleFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inputUrl, setInputUrl] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [inputName, setInputName] = useState('');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imageMime, setImageMime] = useState<string>('image/jpeg');
@@ -188,6 +215,7 @@ export default function ScannerPage() {
 
   const { aura, setCustomAura } = useAura();
   const { showToast } = useToast();
+  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     try {
@@ -354,7 +382,7 @@ export default function ScannerPage() {
   ) {
     if (!overridePayload) {
       if (mode === 'url' && !inputUrl.trim()) {
-        showToast('Inserisci un link ufficiale valido.', 'error');
+        setLinkError('Incolla il link https della casa o di un rivenditore autorizzato.');
         return;
       }
       if (mode === 'name' && !inputName.trim()) {
@@ -484,7 +512,11 @@ export default function ScannerPage() {
           : 'Scheda tecnica acquisita.'
       );
     } catch (err: any) {
-      showToast(err?.message || "Impossibile completare l'estrazione.", 'error');
+      if (mode === 'url' && !overridePayload) {
+        setLinkError(linkErrorMessage(inputUrl, err?.message));
+      } else {
+        showToast(err?.message || "Impossibile completare l'estrazione.", 'error');
+      }
     } finally {
       setExtracting(false);
     }
@@ -494,6 +526,7 @@ export default function ScannerPage() {
   // Ricerca e link zero IA; foto una chiamata, arbitro solo se serve.
   async function runIdentity(payload: Record<string, any>, sourceMode: 'name'|'photo'|'url') {
     setExtracting(true); setDraft(null); setPhotoIdentity(null); setPhotoCandidates(null); setIdentityState(null);
+    if (sourceMode === 'url') setLinkError(null);
     setIdentityMode(sourceMode);
     try {
       const res = await apiFetch('/api/identity', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
@@ -504,7 +537,13 @@ export default function ScannerPage() {
       setIdentityState(data.stato || 'nessuno');
       setIdentityReason(data.motivoStato || '');
       setIdentitySource(data.source?.label || '');
-    } catch(err:any){ showToast(err?.message || 'Prova non riuscita.','error'); }
+    } catch(err:any){
+      if (sourceMode === 'url') {
+        setLinkError(linkErrorMessage(String(payload.url || ''), err?.message));
+      } else {
+        showToast(err?.message || 'Prova non riuscita.','error');
+      }
+    }
     finally{ setExtracting(false); }
   }
   async function confirmCandidate(candidate: PhotoCandidate) {
@@ -527,7 +566,14 @@ export default function ScannerPage() {
       void runIdentity({mode:'photo',imageBase64:imagePreview,mimeType:imageMime},'photo'); return;
     }
     if(mode==='url'){
-      if(!inputUrl.trim()){showToast('Incolla link casa o rivenditore autorizzato.','error');return;}
+      const rawUrl = inputUrl.trim();
+      if(!rawUrl){setLinkError('Incolla il link https della casa o di un rivenditore autorizzato.');return;}
+      let parsed: URL | null = null;
+      try { parsed = new URL(rawUrl); } catch { parsed = null; }
+      if(!parsed || parsed.protocol !== 'https:'){
+        setLinkError(linkErrorMessage(rawUrl, 'Link non valido: serve un indirizzo https completo.'));
+        return;
+      }
       void runIdentity({mode:'url',url:inputUrl.trim()},'url'); return;
     }
     if(!inputName.trim()){showToast('Scrivi maison e nome, o almeno il nome.','error');return;}
@@ -762,47 +808,56 @@ export default function ScannerPage() {
       />
 
       <section
-        style={{ borderColor: `${aura.primary}30` }}
+        style={{ borderColor: `${aura.primary}45` }}
         className="mt-6 rounded-[28px] border bg-[#1E1428]/90 p-5 sm:p-6 aura-shadow space-y-5"
       >
-        <div className="grid grid-cols-3 gap-2 rounded-full bg-[#140D1C] p-1.5 border border-white/10">
-          <button
-            type="button"
-            onClick={() => setMode('name')}
-            style={mode === 'name' ? { backgroundColor: aura.primary } : undefined}
-            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
-              mode === 'name' ? 'text-[#140D1C]' : 'text-[#B8A9C9] hover:text-[#F6EFE4]'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>Ricerca</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('photo')}
-            style={mode === 'photo' ? { backgroundColor: aura.primary } : undefined}
-            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
-              mode === 'photo' ? 'text-[#140D1C]' : 'text-[#B8A9C9] hover:text-[#F6EFE4]'
-            }`}
-          >
-            <Camera className="h-3.5 w-3.5" />
-            <span>Foto</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('url')}
-            style={mode === 'url' ? { backgroundColor: aura.primary } : undefined}
-            className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-semibold transition ${
-              mode === 'url' ? 'text-[#140D1C]' : 'text-[#B8A9C9] hover:text-[#F6EFE4]'
-            }`}
-          >
-            <Link2 className="h-3.5 w-3.5" />
-            <span>Link</span>
-          </button>
+        <div
+          role="group"
+          aria-label="Modo di acquisizione"
+          className="grid grid-cols-3 gap-2 rounded-full bg-[#140D1C] p-1.5 border border-white/15"
+        >
+          {(
+            [
+              { id: 'name', label: 'Ricerca', Icon: Search },
+              { id: 'photo', label: 'Foto', Icon: Camera },
+              { id: 'url', label: 'Link', Icon: Link2 },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setMode(id)}
+                className={`relative flex min-h-[48px] items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                  active ? 'text-[#140D1C]' : 'text-[#B8A9C9] hover:text-[#F6EFE4]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="scanner-mode-pill"
+                    aria-hidden="true"
+                    style={{ backgroundColor: aura.primary }}
+                    transition={
+                      reduceMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 420, damping: 34 }
+                    }
+                    className="absolute inset-0 rounded-full"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2">
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {mode === 'name' && (
-          <form onSubmit={handleExtract} className="space-y-3">
+          <form onSubmit={handleExtract} className="animate-fade-in space-y-3">
             <label className="block font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
               Maison e nome · ricerca a mano, zero IA
             </label>
@@ -819,7 +874,7 @@ export default function ScannerPage() {
                   onBlur={() => setTimeout(() => setShowSuggest(false), 150)}
                   autoComplete="off"
                   placeholder="Es. Lorenzo Pazzaglia Van Sea, Ex Nihilo Blue Talisman..."
-                  className="w-full rounded-[16px] border border-white/10 bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:border-white/30 focus:outline-none"
+                  className="min-h-[48px] w-full rounded-[16px] border border-white/15 bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:border-white/35 focus:outline-none"
                 />
                 {showSuggest && suggestions.length > 0 && (
                   <ul className="absolute left-0 right-0 top-full z-20 mt-2 max-h-72 overflow-y-auto rounded-[16px] border border-white/10 bg-[#140D1C] shadow-2xl">
@@ -862,8 +917,9 @@ export default function ScannerPage() {
               <button
                 type="submit"
                 disabled={extracting || !inputName.trim()}
+                aria-busy={extracting}
                 style={{ backgroundColor: aura.primary }}
-                className="flex items-center justify-center gap-2 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] transition hover:opacity-90 disabled:opacity-40"
+                className="flex min-h-[48px] min-w-[136px] shrink-0 items-center justify-center gap-2 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] transition hover:opacity-90 active:scale-[0.98] motion-reduce:transform-none disabled:opacity-40"
               >
                 {extracting ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -897,7 +953,7 @@ export default function ScannerPage() {
         )}
 
         {mode === 'photo' && (
-          <div className="space-y-4">
+          <div className="animate-fade-in space-y-4">
             <input
               ref={cameraInputRef}
               type="file"
@@ -974,26 +1030,55 @@ export default function ScannerPage() {
         )}
 
         {mode === 'url' && (
-          <form onSubmit={handleExtract} className="space-y-3">
-            <label className="block font-mono text-[10px] uppercase tracking-wider text-[#B8A9C9]">
+          <form onSubmit={handleExtract} className="animate-fade-in space-y-3" noValidate>
+            <label
+              htmlFor="scanner-link"
+              className="block font-mono text-[11px] uppercase tracking-wider text-[#B8A9C9]"
+            >
               Link casa o rivenditore autorizzato · zero IA
             </label>
             <div className="flex flex-col sm:flex-row gap-3">
               <input
+                id="scanner-link"
                 type="url"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
                 value={inputUrl}
-                onChange={(e) => setInputUrl(e.target.value)}
+                onChange={(e) => {
+                  setInputUrl(e.target.value);
+                  if (linkError) setLinkError(null);
+                }}
                 placeholder="https://..."
-                className="flex-1 rounded-[16px] border border-white/10 bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4]"
+                aria-invalid={linkError ? true : undefined}
+                aria-describedby={linkError ? "scanner-link-error" : undefined}
+                className={`min-h-[48px] flex-1 rounded-[16px] border bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:outline-none ${
+                  linkError
+                    ? 'border-[#E5484D]/70 focus:border-[#E5484D]'
+                    : 'border-white/15 focus:border-white/35'
+                }`}
               />
               <button
                 type="submit"
                 disabled={extracting || !inputUrl.trim()}
+                aria-busy={extracting}
                 style={{ backgroundColor: aura.primary }}
-                className="rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C]"
+                className="min-h-[48px] min-w-[136px] shrink-0 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] transition-transform active:scale-[0.98] motion-reduce:transform-none disabled:opacity-50"
               >
-                {extracting ? 'Verifica...' : 'Verifica'}
+                {extracting ? 'Verifica…' : 'Verifica'}
               </button>
+            </div>
+            {/* Altezza riservata: l'errore inline non sposta il resto. */}
+            <div className="min-h-[72px]" aria-live="polite">
+              {linkError && (
+                <p
+                  id="scanner-link-error"
+                  role="alert"
+                  className="animate-fade-in rounded-[14px] border border-[#E5484D]/45 border-l-2 border-l-[#E5484D] bg-[#140D1C] px-3 py-2 text-[13px] leading-snug text-[#F6EFE4]"
+                >
+                  {linkError}
+                </p>
+              )}
             </div>
           </form>
         )}
