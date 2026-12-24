@@ -1,244 +1,179 @@
-// Import brand chiuso senza fonte: nome brand solo dal catalogo locale,
-// link solo da casa nota o rivenditore autorizzato. Senza fonte ci si
-// ferma: niente ricerca web aperta, niente Gemini a memoria.
 import { NextResponse } from 'next/server';
 import { requireUser, supabaseUserClient } from '@/lib/api-auth';
-import { callGeminiWithFallback, extractJsonFromAiText } from '@/lib/gemini-engine';
-import { tavilyExtract, hasTavilyKey } from '@/lib/web-search';
+import { classifyImportSourceUrl, officialHostForBrand, RETAILER_HOSTS, REFERENCE_HOSTS } from '@/lib/source-policy';
+import { discoverBrand } from '@/lib/import-brand.mjs';
+import { fetchDeclaredPage } from '@/lib/import-fetch';
+import { tavilySearch, hasTavilyKey } from '@/lib/web-search';
 import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
-import { classifySourceUrl } from '@/lib/source-policy';
 
 export const runtime = 'nodejs';
-export const maxDuration = 30;
+export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
-const MAX_SCAN_CALLS = 2; // una lettura pagina + una chiamata IA
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const isUrl = (v: string) => /^https?:\/\/[^\s]+$/i.test(v);
+type SourceInput = { url: string; sourceType: string; label: string; verified: boolean };
 
-function isHttpUrl(str: string): boolean {
-  return /^https?:\/\/[^\s]+$/i.test(str.trim());
-}
-function fold(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-function stripBrandPrefix(nome: string, brand: string): string {
-  const cleanName = nome.trim();
-  const cleanBrand = brand.trim();
-  if (!cleanBrand || isHttpUrl(cleanBrand)) return cleanName;
-  const escaped = cleanBrand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return cleanName.replace(new RegExp(`^${escaped}[\\s\\-–—:]+`, 'i'), '').trim() || cleanName;
-}
-
-async function fetchDirectText(url: string): Promise<string> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
-  try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Language': 'it-IT,it;q=0.9,en;q=0.8',
-      },
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) return '';
-    const html = (await res.text()).slice(0, 700_000);
-    const body = html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    return body.includes('Just a moment...') ? '' : body.slice(0, 8000);
-  } catch {
-    return '';
-  } finally {
-    clearTimeout(timer);
+function parseSource(raw: string, brand: string): SourceInput | { error: string } {
+  let parsed: URL;
+  try { parsed = new URL(raw); } catch { return { error: 'Link non valido.' }; }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) {
+    return { error: 'Serve un link https senza credenziali o porte non standard.' };
   }
+  const classified = classifyImportSourceUrl(raw);
+  if (!classified.ok) return { error: classified.reason };
+  if (classified.brand && brand && classified.brand.toLowerCase() !== brand.toLowerCase()) {
+    return { error: `Il link è di ${classified.brand}, non di ${brand}.` };
+  }
+  return {
+    url: raw,
+    sourceType: classified.sourceType,
+    label: classified.host,
+    verified: classified.verified,
+  };
 }
 
 export async function POST(req: Request) {
   try {
     const auth = await requireUser(req);
     if (auth.error) return auth.error;
-    const userId = (auth as any).user?.id || 'utente';
-
-    const { brand } = await req.json();
-    const rawInput = typeof brand === 'string' ? brand.trim().slice(0, 2048) : '';
-    if (!rawInput) {
-      return NextResponse.json({ error: 'Inserisci un brand o un link catalogo.' }, { status: 400 });
+    const body = await req.json().catch(() => ({}));
+    let brand = text(body.brand).slice(0, 120);
+    const rawLinks = [
+      text(body.sourceUrl || body.officialUrl || body.url || body.link),
+      ...(Array.isArray(body.sourceUrls) ? body.sourceUrls.map((x: unknown) => text(x)) : []),
+      ...(Array.isArray(body.links) ? body.links.map((x: unknown) => text(x)) : []),
+    ].filter(Boolean).slice(0, 6);
+    if (isUrl(brand) && !rawLinks.length) { rawLinks.push(brand); brand = ''; }
+    if (!brand && !rawLinks.length) {
+      return NextResponse.json({ error: 'Inserisci nome brand o un link.' }, { status: 400 });
     }
 
     const supabase = supabaseUserClient(auth.token);
-
-    // Nome brand: solo catalogo locale, zero chiamate esterne.
-    if (!isHttpUrl(rawInput)) {
-      if (!supabase) {
-        return NextResponse.json({ error: 'Catalogo non disponibile.' }, { status: 503 });
-      }
-      const res = await supabase
-        .from('perfumes')
-        .select('name, concentration')
-        .ilike('brand', `%${rawInput.replace(/[%_\\]/g, '\\$&')}%`)
-        .limit(80);
-      const candidates = (res.data || [])
-        .filter((r: any) => typeof r?.name === 'string' && r.name.trim().length > 1)
-        .map((r: any) => ({
-          nome: stripBrandPrefix(r.name, rawInput),
-          concentrazione: r.concentration ? String(r.concentration).trim() : null,
-        }));
-      const seen = new Set<string>();
-      const merged = candidates.filter((c) => {
-        const key = `${c.nome.toLowerCase()}::${(c.concentrazione || '').toLowerCase()}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      if (merged.length === 0) {
-        return NextResponse.json(
-          {
-            error: `Nessuna creazione in catalogo per "${rawInput}". Senza fonte ci fermiamo: incolla il link catalogo della casa o di un rivenditore autorizzato.`,
-            candidates: [],
-          },
-          { status: 404 }
-        );
-      }
-      return NextResponse.json({ brand: rawInput, candidates: merged, fonte: 'catalogo' });
+    const sources: SourceInput[] = [];
+    for (const raw of rawLinks) {
+      const parsed = parseSource(raw, brand);
+      if ('error' in parsed) return NextResponse.json({ error: parsed.error, candidates: [] }, { status: 422 });
+      sources.push(parsed);
+      const classified = classifyImportSourceUrl(raw);
+      if (!brand && classified.brand) brand = classified.brand;
+    }
+    if (!brand) {
+      return NextResponse.json({ error: 'Inserisci anche il nome del brand.', candidates: [] }, { status: 422 });
     }
 
-    // Link: solo fonte ammessa.
-    const source = classifySourceUrl(rawInput);
-    if (!source.ok) {
-      return NextResponse.json({ error: source.reason, candidates: [] }, { status: 422 });
-    }
-    const scanId = crypto.randomUUID();
-
-    // Lettura diretta prima; Tavily solo se la diretta non basta.
-    let webContext = await fetchDirectText(rawInput);
-    if (webContext.length <= 200 && hasTavilyKey()) {
-      const budget = await checkAiBudget(supabase, userId, scanId, { maxScanCalls: MAX_SCAN_CALLS });
-      if (!budget.ok) {
-        return NextResponse.json({ error: budget.reason, candidates: [] }, { status: 429 });
-      }
-      const t0 = Date.now();
-      const extracted = await tavilyExtract(rawInput, 7000).catch(() => null);
-      await logAiCall(supabase, {
-        userId, scanId, kind: 'import-extract', role: 'altro',
-        reason: 'lettura diretta insufficiente', provider: 'tavily', model: 'extract',
-        ms: Date.now() - t0, ok: Boolean(extracted),
-        error: extracted ? null : 'lettura pagina fallita',
-      });
-      webContext = extracted?.trim() || '';
-    }
-    if (webContext.length <= 200) {
-      return NextResponse.json(
-        {
-          error: 'Pagina non leggibile da questa fonte. Senza fonte ci fermiamo: prova il link catalogo della casa.',
-          candidates: [],
-        },
-        { status: 422 }
-      );
-    }
-
-    const prompt = `Sei un catalogatore di profumeria di nicchia.
-Analizza questa pagina (${source.sourceType === 'casa' ? 'sito della casa' : 'rivenditore autorizzato'}) ed estrai:
-1. Il nome esatto del brand ("brand")${source.brand ? `, che deve essere "${source.brand}"` : ''}.
-2. L'elenco delle fragranze di quel brand presenti nella pagina ("profumi").
-
-Testo della pagina:
----
-${webContext.slice(0, 6500)}
----
-
-REGOLE:
-- Non inventare nulla e ignora prodotti di altri brand.
-- Nel campo "nome" metti solo il nome della creazione, scritto come nella pagina.
-- In "concentrazione" metti la concentrazione solo se scritta, altrimenti null.
-- Rispondi SOLO con JSON valido:
-{"brand": "Nome Brand", "profumi": [{"nome": "Creazione", "concentrazione": "Extrait de Parfum"}]}`;
-
-    let budgetReason = '';
-    let parsed: any;
-    try {
-      const aiResult = await callGeminiWithFallback([{ text: prompt }], {
-        temperature: 0.1,
-        jsonMode: true,
-        timeoutMs: 8000,
-        maxAttempts: 1,
-        beforeAttempt: async () => {
-          const b = await checkAiBudget(supabase, userId, scanId, { maxScanCalls: MAX_SCAN_CALLS });
-          budgetReason = b.reason || '';
-          return b.ok;
-        },
-      });
-      for (const a of aiResult.attempts) {
-        await logAiCall(supabase, {
-          userId, scanId, kind: 'import-brand', role: 'estrazione',
-          reason: 'elenco da fonte ammessa', provider: a.provider, model: a.model,
-          ms: a.latencyMs, ok: a.ok, error: a.error || null,
-          inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+    // Catalogo già presente: identità note, senza fingere discovery esterna.
+    if (!sources.length && supabase) {
+      const { data } = await supabase.from('perfumes')
+        .select('id,brand,name,concentration,top_notes,middle_notes,base_notes,url')
+        .ilike('brand', brand.replace(/[%_\\]/g, '\\$&')).limit(120);
+      const rows = data || [];
+      if (rows.length) {
+        return NextResponse.json({
+          brand: rows[0].brand || brand,
+          candidates: rows.map((r: any) => ({
+            brand: r.brand, nome: r.name, concentrazione: r.concentration || null,
+            fonte_url: r.url || null, sourceType: 'catalogo', sourceHost: null, officialHost: officialHostForBrand(brand),
+            sourceLabel: 'Catalogo', evidenza: 'già in catalogo',
+            fonti: r.url ? [{ url: r.url, host: null, tipo: 'catalogo', label: 'Catalogo', adapter: 'catalogo', evidenza: 'già in catalogo' }] : [],
+            note_testa: r.top_notes || null, note_cuore: r.middle_notes || null, note_fondo: r.base_notes || null,
+            note: null, identityOnly: !(r.top_notes || r.middle_notes || r.base_notes), perfumes_id: r.id,
+          })),
+          excluded: [], sources: [], limits: [], caps: { maxProducts: 120, productUrls: rows.length },
         });
       }
-      parsed = extractJsonFromAiText(aiResult.text);
-    } catch (err: any) {
-      for (const a of err?.attempts || []) {
-        await logAiCall(supabase, {
-          userId, scanId, kind: 'import-brand', role: 'estrazione',
-          reason: 'elenco da fonte ammessa', provider: a.provider, model: a.model,
-          ms: a.latencyMs, ok: a.ok, error: a.error || null,
-          inputTokens: a.inputTokens, outputTokens: a.outputTokens,
-        });
-      }
-      if (err?.budgetBlocked) {
-        return NextResponse.json({ error: budgetReason || 'Tetto chiamate raggiunto.', candidates: [] }, { status: 429 });
-      }
-      return NextResponse.json({ error: 'Estrazione dalla fonte fallita. Riprova.', candidates: [] }, { status: 502 });
     }
 
-    const resolvedBrand =
-      source.brand ||
-      (typeof parsed?.brand === 'string' && parsed.brand.trim() ? parsed.brand.trim() : '');
-    const rawList: any[] = Array.isArray(parsed?.profumi) ? parsed.profumi : [];
-    // Ogni nome deve comparire davvero nel testo fonte: il resto si scarta.
-    const sourceFold = fold(webContext);
-    const seen = new Set<string>();
-    const merged: Array<{ nome: string; concentrazione: string | null }> = [];
-    for (const item of rawList) {
-      if (!item || typeof item.nome !== 'string') continue;
-      const nome = stripBrandPrefix(item.nome, resolvedBrand);
-      if (nome.length < 2 || !sourceFold.includes(fold(nome))) continue;
-      const conc =
-        typeof item.concentrazione === 'string' && item.concentrazione.trim()
-          ? item.concentrazione.trim()
-          : null;
-      const key = `${nome.toLowerCase()}::${(conc || '').toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push({ nome, concentrazione: conc });
+    const knownHost = officialHostForBrand(brand);
+    if (!sources.length && knownHost) {
+      sources.push({ url: `https://${knownHost}/`, sourceType: 'casa', label: knownHost, verified: true });
     }
-    if (!resolvedBrand || merged.length === 0) {
-      return NextResponse.json(
-        { error: 'Nessun profumo leggibile da questa fonte.', candidates: [] },
-        { status: 404 }
-      );
+
+    const runDiscovery = (items: SourceInput[]) => discoverBrand({
+      brand,
+      sources: items,
+      fetchPage: (url: string, host: string) => fetchDeclaredPage(url, host),
+      maxProducts: 160,
+      maxSitemaps: 10,
+      maxCollections: 12,
+    });
+
+    let result: any = null;
+    let discoveryError: string | null = null;
+    if (sources.length) {
+      try { result = await runDiscovery(sources); } catch (e: any) { discoveryError = e?.message || 'Fonte non leggibile.'; }
     }
+
+    // Fallback multi-fonte: casa bloccata/JS o brand nuovo senza link.
+    // Ricerca controllata su casa nota, rivenditori e riferimenti dichiarati;
+    // i risultati diventano fonti da leggere, non schede inventate.
+    let fallbackUsed = false;
+    let fallbackLimit: string | null = null;
+    if (!result?.candidates?.length) {
+      if (!hasTavilyKey()) {
+        fallbackLimit = 'Ricerca di altre fonti non configurata.';
+      } else {
+        const userId = (auth as any).user?.id || 'utente';
+        const scanId = crypto.randomUUID();
+        const budget = await checkAiBudget(supabase, userId, scanId, { maxScanCalls: 1 });
+        if (!budget.ok) {
+          fallbackLimit = budget.reason || 'Tetto ricerca raggiunto.';
+        } else {
+          const t0 = Date.now();
+          const domains = Array.from(new Set([knownHost, ...RETAILER_HOSTS, ...REFERENCE_HOSTS].filter(Boolean))) as string[];
+          const web = await tavilySearch(`"${brand}" perfume collection`, {
+            maxResults: 10, includeDomains: domains, timeoutMs: 7000,
+          }).catch(() => null);
+          await logAiCall(supabase, {
+            userId, scanId, kind: 'import-brand-source-search', role: 'altro',
+            reason: 'fallback multi-fonte import brand', provider: 'tavily', model: 'search',
+            ms: Date.now() - t0, ok: Boolean(web?.results?.length),
+            error: web?.results?.length ? null : 'nessuna fonte trovata',
+          });
+          const fallbackSources: SourceInput[] = [];
+          const seenHosts = new Set(sources.map((s) => s.label));
+          for (const r of web?.results || []) {
+            const parsed = parseSource(r.url, brand);
+            if ('error' in parsed || seenHosts.has(parsed.label)) continue;
+            seenHosts.add(parsed.label);
+            fallbackSources.push(parsed);
+            if (fallbackSources.length >= 5) break;
+          }
+          if (fallbackSources.length) {
+            fallbackUsed = true;
+            try {
+              const fallbackResult = await runDiscovery(fallbackSources);
+              result = fallbackResult;
+              sources.push(...fallbackSources);
+            } catch (e: any) {
+              discoveryError = e?.message || discoveryError;
+            }
+          } else {
+            fallbackLimit = 'Nessuna altra fonte leggibile trovata.';
+          }
+        }
+      }
+    }
+
+    if (!result?.candidates?.length) {
+      return NextResponse.json({
+        error: discoveryError || 'Nessun profumo leggibile. Aggiungi un link casa, negozio o collezione.',
+        candidates: [], excluded: result?.excluded || [], sources: result?.sources || [],
+        limits: [...(result?.limits || []), fallbackLimit].filter(Boolean), caps: result?.caps || {},
+      }, { status: 404 });
+    }
+
     return NextResponse.json({
-      brand: resolvedBrand,
-      candidates: merged,
-      fonte: source.sourceType === 'casa' ? 'sito_casa' : 'rivenditore_autorizzato',
+      ...result,
+      fallbackUsed,
+      limits: [...(result.limits || []), fallbackLimit].filter(Boolean),
+      dominioInRevisione: sources.some((s) => !s.verified),
+      fonte: sources.some((s) => s.sourceType === 'casa' && s.verified)
+        ? 'casa_preferita'
+        : 'fonti_dichiarate_da_confermare',
     });
   } catch (error: any) {
-    console.error('[AtelierLG:ImportBrand]', error);
-    return NextResponse.json(
-      { error: 'Errore durante la ricerca. Prova a incollare il link diretto del brand.' },
-      { status: 500 }
-    );
+    console.error('[Boutique:ImportBrand]', error);
+    return NextResponse.json({ error: error?.message || 'Import non riuscito.' }, { status: 502 });
   }
 }

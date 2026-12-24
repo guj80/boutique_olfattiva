@@ -19,4 +19,4 @@ export function schedaProvenance(row?: any, opts?: { officialHost?: string | nul
 export const QUARANTINE: Array<{ brand: string | null; nome: string; segnalata_il: string; motivo: string }>;
 export function quarantineFor(row?: any): { brand: string | null; nome: string; segnalata_il: string; motivo: string } | null;
 export function isQuarantined(row: any): boolean;
-export function valutaFonteImport(opts: { fonteUrl: any; officialHostServer?: string | null; officialHostClient?: string | null }): any;
+export function valutaFonteImport(opts: { fonteUrl: any; officialHostServer?: string | null; officialHostClient?: string | null; sourceType?: string | null; sourceHostClient?: string | null }): any;
