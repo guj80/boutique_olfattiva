@@ -75,13 +75,13 @@ export const CANONICAL_FAMILY_DEFS: ReadonlyArray<CanonicalFamilyDefinition> = [
     family: 'Fruttata',
     stems: ['fruttat', 'fruity', 'tropical', 'tropic'],
     axis: 'florealeFruttato',
-    aura: { primary: '#FB923C', secondary: '#431407', familyLabel: 'Fruttata' },
+    aura: { primary: '#D98E73', secondary: '#331A14', familyLabel: 'Fruttata' },
   },
   {
     family: 'Legnosa',
     stems: ['legnos', 'woody'],
     axis: 'legnosoTerroso',
-    aura: { primary: '#D97706', secondary: '#271306', familyLabel: 'Legnosa' },
+    aura: { primary: '#B08968', secondary: '#241A12', familyLabel: 'Legnosa' },
   },
   {
     family: 'Muschiata',
@@ -93,7 +93,7 @@ export const CANONICAL_FAMILY_DEFS: ReadonlyArray<CanonicalFamilyDefinition> = [
     family: 'Ambrata',
     stems: ['ambrat', 'amber'],
     axis: 'ambratoOrientale',
-    aura: { primary: '#F97316', secondary: '#3B0D11', familyLabel: 'Ambrata' },
+    aura: { primary: '#C08552', secondary: '#2A1A0E', familyLabel: 'Ambrata' },
   },
   {
     family: 'Speziata',
@@ -105,7 +105,7 @@ export const CANONICAL_FAMILY_DEFS: ReadonlyArray<CanonicalFamilyDefinition> = [
     family: 'Gourmand',
     stems: ['gourmand'],
     axis: 'gourmandDolce',
-    aura: { primary: '#EAB308', secondary: '#2E1A09', familyLabel: 'Gourmand' },
+    aura: { primary: '#C9A86A', secondary: '#2A2110', familyLabel: 'Gourmand' },
   },
   {
     family: 'Cuoiata',
