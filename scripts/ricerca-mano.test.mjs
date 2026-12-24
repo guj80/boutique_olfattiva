@@ -372,3 +372,37 @@ test('benchmark: typo maison Baronessa Cali web sbagliato scartato', () => {
   ], 'Baronesa Cali Rosa Antica');
   assert.equal(right[0]?.brand, 'Baronessa Cali');
 });
+
+test('rerun: duplicati Fragrantica URL varianti dedupe, Extrait distinto', () => {
+  const c = webToCandidates([
+    wr('https://www.fragrantica.com/perfume/Fugazzi/Angel-Dust-73921.html', 'Angel Dust Fugazzi Eau de Parfum'),
+    wr('https://www.fragrantica.com/perfume/Fugazzi-Fragrances/Angel-Dust-Eau-de-Parfum-73921.html'),
+    wr('https://www.parfumo.com/Perfumes/Fugazzi/Angel_Dust', 'Angel Dust Extrait de Parfum'),
+    wr('https://fugazzifragrances.com/products/angel-dust-eau-de-parfum'),
+  ], 'Fugazzi Angel Dust');
+  const fugazzi = c.filter((x) => x.brand === 'Fugazzi' && x.nome === 'Angel Dust');
+  assert.equal(fugazzi.length, 2, JSON.stringify(c));
+  assert.ok(fugazzi.some((x) => x.concentrazione === 'Eau de Parfum'));
+  assert.ok(fugazzi.some((x) => x.concentrazione === 'Extrait de Parfum'));
+});
+
+test('rerun: news/articoli e parsing numerico spazzatura esclusi', () => {
+  const c = webToCandidates([
+    wr('https://www.fragrantica.com/news/Fugazzi/Angel-Dust-73921.html'),
+    wr('https://50-ml.com/blogs/news/fugazzi-angel-dust'),
+    wr('https://www.luckyscent.com/product/100-9353'),
+    wr('https://www.luckyscent.com/product/fugazzi-angel-dust-eau-de-parfum'),
+  ], 'Fugazzi Angel Dust');
+  assert.equal(c.length, 1, JSON.stringify(c));
+  assert.equal(c[0].brand, 'Fugazzi');
+  assert.equal(c[0].nome, 'Angel Dust');
+});
+
+test('rerun: soglia web, varianti con troppe parole extra fuori', () => {
+  const c = webToCandidates([
+    wr('https://www.fragrantica.com/perfume/Fugazzi/Angel-Dust-Vanilla-Haze-Intense-Night-Edition-73921.html'),
+    wr('https://50-ml.com/products/fugazzi-angel-dust-vanilla-haze-eau-de-parfum'),
+  ], 'Fugazzi Angel Dust');
+  assert.ok(c.every((x) => !/Intense Night/.test(x.nome)), JSON.stringify(c));
+  assert.ok(c.some((x) => /Vanilla Haze/.test(x.nome)), JSON.stringify(c));
+});

@@ -6,7 +6,7 @@
 // titolo/slug, provenienza per candidato, conferma umana. La chiamata web
 // (Tavily) passa dai tetti ai_calls nel chiamante e viene dichiarata:
 // non è "zero IA" e non va presentata come tale.
-import { foldPerfumeText, extractSearchTokens, concentrationBucket, extractRequestedConcentrationHint } from './perfume-resolver';
+import { foldPerfumeText, extractSearchTokens, concentrationBucket, extractRequestedConcentrationHint, canonicalConcentration } from './perfume-resolver';
 import { tokenMatch, type CatalogCandidate } from './catalog-candidates';
 import { parseAllowedLink, RETAILER_HOSTS, officialHostForBrand } from './source-policy';
 import { tavilySearch, hasTavilyKey, type WebSearchResult } from './web-search';
@@ -105,6 +105,36 @@ function coverage(queryTokens: string[], candTokens: string[]) {
  * brand+nome coprono la query (o il nome, se query solo nome): mai
  * schede inventate, mai note copiate. Omonimi distinti per maison.
  */
+const NEWS_SEGMENTS = new Set([
+  'news', 'article', 'articles', 'blog', 'journal', 'magazine', 'stories',
+  'story', 'press', 'editorial', 'guide', 'guides', 'review', 'reviews',
+]);
+const CONC_PHRASES: Array<[string[], string]> = [
+  [['extrait', 'de', 'parfum'], 'Extrait de Parfum'],
+  [['eau', 'de', 'parfum'], 'Eau de Parfum'],
+  [['eau', 'de', 'toilette'], 'Eau de Toilette'],
+  [['eau', 'de', 'cologne'], 'Eau de Cologne'],
+];
+/** Nome senza frase concentrazione in coda: stessa identità da URL varianti. */
+function stripConcentrationPhrase(nome: string): { nome: string; conc: string | null } {
+  const tokens = extractSearchTokens(nome);
+  for (const [phrase, label] of CONC_PHRASES) {
+    if (tokens.length > phrase.length
+      && tokens.slice(-phrase.length).join(' ') === phrase.join(' ')) {
+      return { nome: titleCase(tokens.slice(0, -phrase.length).join(' ')), conc: label };
+    }
+  }
+  return { nome, conc: null };
+}
+/** "Fugazzi Fragrances" e "Fugazzi" sono la stessa maison. */
+function normalizeBrand(brand: string): string {
+  const tokens = extractSearchTokens(brand);
+  if (tokens.length > 1 && ['fragrances', 'fragrance'].includes(tokens[tokens.length - 1])) {
+    return titleCase(tokens.slice(0, -1).join(' '));
+  }
+  return brand;
+}
+
 export function webResultsToCandidates(results: WebSearchResult[], query: string): WebCandidate[] {
   const queryTokens = extractSearchTokens(query);
   if (!queryTokens.length) return [];
@@ -113,6 +143,10 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
   for (const r of results) {
     let host = '';
     try { host = new URL(r.url).hostname.toLowerCase().replace(/^www\./, ''); } catch { continue; }
+    // News/articoli non sono schede prodotto: mai candidati identità.
+    let pathSegs: string[] = [];
+    try { pathSegs = new URL(r.url).pathname.toLowerCase().split('/').filter(Boolean); } catch { continue; }
+    if (host.startsWith('news.') || pathSegs.some((s) => NEWS_SEGMENTS.has(s))) continue;
     const allowed = parseAllowedLink(r.url);
     const reference = allowed.ok ? null : parseReferenceSlug(r.url);
     let brand = '', nome = '', sourceType: WebSourceType;
@@ -184,6 +218,19 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       brand = reference.brand; nome = reference.nome;
     } else continue;
     if (!brand || !nome) continue;
+    brand = normalizeBrand(brand);
+    const stripped = stripConcentrationPhrase(nome);
+    nome = stripped.nome;
+    // Parsing numerico spazzatura (brand "100", nome "9353", ID articolo):
+    // numeri puri ammessi solo se l'utente li ha scritti nella query.
+    const brandTokens = extractSearchTokens(brand);
+    const nomeTokens = extractSearchTokens(nome);
+    const numericGarbage = (tokens: string[]) => tokens.length > 0
+      && tokens.every((t) => /^\d+$/.test(t))
+      && !tokens.every((t) => queryTokens.includes(t));
+    if (numericGarbage(brandTokens) || numericGarbage(nomeTokens)) continue;
+    if (nomeTokens.some((t) => /^\d{5,}$/.test(t) && !queryTokens.includes(t))) continue;
+    if (brandTokens.some((t) => NEWS_SEGMENTS.has(t))) continue;
     const candTokens = extractSearchTokens(`${brand} ${nome}`);
     const cov = coverage(queryTokens, candTokens);
     // Copertura piena della query, oppure nome esatto con query solo nome.
@@ -193,14 +240,21 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     // = altro profumo, non ipotesi plausibile (assenti veri, Baronessa).
     if (cov.missing.some((t) => t.length >= 5 || /\d/.test(t))) continue;
     if (cov.fuzzy > 1) continue;
-    const conc = allowed.ok ? allowed.concentrazione : extractRequestedConcentrationHint(r.url.replace(/[-_]/g, ' ')) || null;
+    const conc = canonicalConcentration(
+      (allowed.ok ? allowed.concentrazione : null)
+      || stripped.conc
+      || extractRequestedConcentrationHint(`${r.url.replace(/[-_]/g, ' ')} ${r.title || ''}`),
+    ) || null;
     const key = `${foldPerfumeText(brand)}::${foldPerfumeText(nome)}::${concentrationBucket(conc || '')}::${sourceType}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const base = sourceType === 'casa' ? 82 : sourceType === 'rivenditore' ? 74 : 62;
     // Identita' esatta (token brand+nome == query) sopra le varianti con
     // parole extra nel nome (es. Angel Dust Vanilla Haze distinta, sotto).
-    const extraTokens = candTokens.filter((t) => !queryTokens.includes(t)).length;
+    // Solo nome: la maison trovata non è una parola extra, è l'ipotesi.
+    const extraTokens = nameExact
+      ? nomeTokens.filter((t) => !queryTokens.includes(t)).length
+      : candTokens.filter((t) => !queryTokens.includes(t)).length;
     const exactIdentity = extraTokens === 0 && cov.covered === queryTokens.length;
     const requestedConc = concentrationBucket(extractRequestedConcentrationHint(query) || '');
     const candConc = concentrationBucket(conc || '');
@@ -208,6 +262,9 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       ? (candConc === requestedConc ? 6 : candConc ? -6 : -3)
       : (candConc === 'edp' ? 3 : candConc === 'edt' ? 2 : candConc === 'extrait' ? 1 : 0);
     const score = base - cov.fuzzy * 4 + (exactIdentity ? 10 : 0) - extraTokens * 12 + concScore;
+    // Soglia candidati web: deboli con troppe parole extra fuori, mai
+    // ipotesi quasi a caso tra i candidati fuori DB.
+    if (extraTokens > 3 || score < 52) continue;
     out.push({
       id: `web-${sourceType}-${foldPerfumeText(brand).replace(/\s/g, '-')}-${foldPerfumeText(nome).replace(/\s/g, '-')}`,
       source: 'web', sourceType, url: r.url, host,
@@ -225,12 +282,20 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     });
   }
   const sorted = out.sort((a, b) => b.score - a.score || a.brand.localeCompare(b.brand));
+  // Dedupe stessa identità da URL varianti (Fragrantica/Parfumo/rivenditore):
+  // concentrazione nota distinta resta distinta (EDP ≠ Extrait), ma la
+  // variante senza concentrazione dichiarata non duplica quella nota.
   const deduped: WebCandidate[] = [];
-  const identitySeen = new Set<string>();
   for (const c of sorted) {
-    const k = `${foldPerfumeText(c.brand)}::${foldPerfumeText(c.nome)}::${concentrationBucket(c.concentrazione || '')}`;
-    if (identitySeen.has(k)) continue;
-    identitySeen.add(k);
+    const sameName = deduped.filter((d) => foldPerfumeText(d.brand) === foldPerfumeText(c.brand)
+      && foldPerfumeText(d.nome) === foldPerfumeText(c.nome));
+    const cBucket = concentrationBucket(c.concentrazione || '');
+    if (sameName.some((d) => concentrationBucket(d.concentrazione || '') === cBucket)) continue;
+    if (!cBucket && sameName.length) continue;
+    const unknownIdx = deduped.findIndex((d) => foldPerfumeText(d.brand) === foldPerfumeText(c.brand)
+      && foldPerfumeText(d.nome) === foldPerfumeText(c.nome)
+      && !concentrationBucket(d.concentrazione || ''));
+    if (cBucket && unknownIdx >= 0) deduped.splice(unknownIdx, 1);
     deduped.push(c);
   }
   return deduped.slice(0, 6);
@@ -249,8 +314,8 @@ export interface WebFallbackOutcome {
  */
 export async function searchWebFallback(query: string, brandHint: string): Promise<WebFallbackOutcome> {
   if (!hasTavilyKey()) return { candidati: [], chiamateWeb: 0, motivo: 'Ricerca web non configurata: nessun fallback fuori catalogo.' };
-  const res = await tavilySearch(`${query} perfume`, {
-    maxResults: 8, includeDomains: webFallbackDomains(brandHint), timeoutMs: 7000,
+  const res = await tavilySearch(`"${query}" perfume`, {
+    maxResults: 10, includeDomains: webFallbackDomains(brandHint), timeoutMs: 7000,
   });
   if (!res) return { candidati: [], chiamateWeb: 1, motivo: 'Ricerca web fuori catalogo senza risultati ammessi.' };
   const candidati = webResultsToCandidates(res.results, query);
