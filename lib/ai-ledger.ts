@@ -26,18 +26,20 @@ function envCap(name: string): number | null {
 // Contatori in memoria: freno se ai_calls non risponde e memoria delle
 // chiamate gia registrate da questa istanza (mai sommati al DB: si prende
 // il massimo, cosi la stessa chiamata non conta due volte).
-const memUsers = new Map<string, { day: string; dayCalls: number; scans: Map<string, number> }>();
-let memGlobal = { day: dayKey(), calls: 0 };
-const pending: Array<{ userId: string; scanId: string; at: number }> = [];
+export type BudgetScope = 'ai' | 'web';
+const WEB_KIND = 'identity-web-fallback';
+const memUsers = new Map<string, { day: string; dayCalls: number; webDayCalls: number; scans: Map<string, number> }>();
+let memGlobal = { day: dayKey(), calls: 0, webCalls: 0 };
+const pending: Array<{ userId: string; scanId: string; at: number; scope: BudgetScope }> = [];
 
 function memUser(userId: string) {
   const d = dayKey();
   let e = memUsers.get(userId);
   if (!e || e.day !== d) {
-    e = { day: d, dayCalls: 0, scans: new Map() };
+    e = { day: d, dayCalls: 0, webDayCalls: 0, scans: new Map() };
     memUsers.set(userId, e);
   }
-  if (memGlobal.day !== d) memGlobal = { day: d, calls: 0 };
+  if (memGlobal.day !== d) memGlobal = { day: d, calls: 0, webCalls: 0 };
   return e;
 }
 function prunePending() {
@@ -51,16 +53,21 @@ export async function checkAiBudget(
   supabase: any,
   userId: string,
   scanId: string,
-  opts?: { maxScanCalls?: number }
+  opts?: { maxScanCalls?: number; scope?: BudgetScope }
 ): Promise<AiBudget> {
+  // Web fallback (Tavily) e IA generativa hanno tetti separati: un
+  // benchmark di ricerca non deve bloccare foto/estrazione, e viceversa.
+  // Il tetto web e' piu' alto perche' la ricerca a mano fuori catalogo
+  // e' il percorso normale, non l'eccezione (reset giornaliero UTC).
+  const scope: BudgetScope = opts?.scope === 'web' ? 'web' : 'ai';
   const maxScan = Math.max(1, Math.floor(opts?.maxScanCalls ?? 2));
-  const maxUserDay = envNum('AI_DAILY_CALL_CAP', 60);
-  const maxGlobalDay = envNum('AI_GLOBAL_DAILY_CALL_CAP', 60);
+  const maxUserDay = scope === 'web' ? envNum('WEB_DAILY_CALL_CAP', 100) : envNum('AI_DAILY_CALL_CAP', 60);
+  const maxGlobalDay = scope === 'web' ? envNum('WEB_GLOBAL_DAILY_CALL_CAP', 100) : envNum('AI_GLOBAL_DAILY_CALL_CAP', 60);
   prunePending();
   const e = memUser(userId);
   let scanCalls = e.scans.get(scanId) || 0;
-  let dayCalls = e.dayCalls;
-  let globalDayCalls = memGlobal.calls;
+  let dayCalls = scope === 'web' ? e.webDayCalls : e.dayCalls;
+  let globalDayCalls = scope === 'web' ? memGlobal.webCalls : memGlobal.calls;
   let ledger: AiBudget['ledger'] = 'memoria';
 
   if (supabase) {
@@ -70,10 +77,11 @@ export async function checkAiBudget(
         Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
       ).toISOString();
       const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const kindFilter = (q: any) => scope === 'web' ? q.eq('kind', WEB_KIND) : q.neq('kind', WEB_KIND);
       const [scan, userDay, globalDay, month] = await Promise.all([
-        supabase.from('ai_calls').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('scan_id', scanId),
-        supabase.from('ai_calls').select('estimated_cost', { count: 'exact' }).eq('user_id', userId).gte('created_at', dayStart).limit(500),
-        supabase.from('ai_calls').select('id', { count: 'exact', head: true }).gte('created_at', dayStart),
+        kindFilter(supabase.from('ai_calls').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('scan_id', scanId)),
+        kindFilter(supabase.from('ai_calls').select('estimated_cost', { count: 'exact' }).eq('user_id', userId).gte('created_at', dayStart).limit(500)),
+        kindFilter(supabase.from('ai_calls').select('id', { count: 'exact', head: true }).gte('created_at', dayStart)),
         supabase.from('ai_calls').select('estimated_cost').eq('user_id', userId).gte('created_at', monthStart).limit(2000),
       ]);
       if (!scan.error && !userDay.error && !globalDay.error && !month.error) {
@@ -94,11 +102,11 @@ export async function checkAiBudget(
     if (ledger !== 'ai_calls') return { ok: false, reason: 'Registro chiamate non disponibile: tetto non verificabile, chiamata bloccata.', scanCalls, dayCalls, globalDayCalls, ledger };
   }
 
-  const pendingScan = pending.filter((p) => p.userId === userId && p.scanId === scanId).length;
-  const pendingUser = pending.filter((p) => p.userId === userId).length;
+  const pendingScan = pending.filter((p) => p.userId === userId && p.scanId === scanId && p.scope === scope).length;
+  const pendingUser = pending.filter((p) => p.userId === userId && p.scope === scope).length;
   scanCalls += pendingScan;
   dayCalls += pendingUser;
-  globalDayCalls += pending.length;
+  globalDayCalls += pending.filter((p) => p.scope === scope).length;
   const base = { scanCalls, dayCalls, globalDayCalls, ledger };
   if (scanCalls >= maxScan)
     return { ok: false, reason: 'Tetto di chiamate per questa operazione raggiunto.', ...base };
@@ -107,7 +115,7 @@ export async function checkAiBudget(
   if (globalDayCalls >= maxGlobalDay)
     return { ok: false, reason: 'Tetto giornaliero globale di chiamate raggiunto.', ...base };
 
-  pending.push({ userId, scanId, at: Date.now() });
+  pending.push({ userId, scanId, at: Date.now(), scope });
   return { ok: true, ...base };
 }
 
@@ -136,8 +144,8 @@ export async function logAiCall(
   if (idx >= 0) pending.splice(idx, 1);
   if (row.userId) {
     const e = memUser(row.userId);
-    e.dayCalls++;
-    memGlobal.calls++;
+    if (row.kind === WEB_KIND) { e.webDayCalls++; memGlobal.webCalls++; }
+    else { e.dayCalls++; memGlobal.calls++; }
     if (row.scanId) e.scans.set(row.scanId, (e.scans.get(row.scanId) || 0) + 1);
   }
   if (!supabase) return false;
