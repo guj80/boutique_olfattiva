@@ -166,8 +166,8 @@ const CONC_ROWS = [
 ];
 test('stesso brand+nome, concentrazioni separate se query non specifica', () => {
   const r = evaluate(CONC_ROWS, '', 'Dior Sauvage');
-  assert.equal(r.candidati.length, 3); // top3, varianti distinte
-  assert.equal(new Set(r.candidati.map((c) => c.concentrazione)).size, 3);
+  assert.equal(r.candidati.length, 4); // varianti distinte, nessuna fusione
+  assert.equal(new Set(r.candidati.map((c) => c.concentrazione)).size, 4);
   assert.equal(r.stato, 'plausibile'); // scelta umana, mai fusione
 });
 test('query specifica EDT: EDT primo, alternative segnalate', () => {
@@ -286,4 +286,89 @@ test('regressione produzione 24 dic: slug rivenditore maison-nome, ufficiale pri
   assert.ok(extrait && extrait.nome === 'Angel Dust');
   const vanilla = c.find((x) => /Vanilla Haze/.test(x.nome));
   if (vanilla) assert.ok(c.indexOf(vanilla) > c.indexOf(extrait));
+});
+
+// --- Regressioni benchmark reale 141 casi, catalogo 59.324 (24 dic sera) ---
+test('benchmark: solo nome Fior di Mandorlo esatto sopra parziali', () => {
+  const r = evaluate([
+    row(101, 'Napoleon', 'Fior di Mandorlo'),
+    row(102, 'Fiori', 'Mandorlo Dolce'),
+    row(103, 'Mandorlo', 'Fiori Bianchi'),
+    row(104, 'Altra Maison', 'Fior di Mandorlo Intense'),
+  ], '', 'Fior di Mandorlo');
+  assert.equal(r.candidati[0].brand, 'Napoleon');
+  assert.ok(r.candidati.slice(0, 3).some((c) => c.brand === 'Napoleon'));
+});
+test('benchmark: invertito apostrofo Narciso For Her L Eau esatto sopra extra', () => {
+  const r = evaluate([
+    row(111, 'Narciso Rodriguez', "For Her L'Eau"),
+    row(112, 'Narciso Rodriguez', 'For Her Pure Musc'),
+    row(113, 'Altra', 'For Her Narciso Intense'),
+    row(114, 'Narciso Rodriguez', 'For Her'),
+  ], '', "L'Eau For Her Narciso Rodriguez");
+  assert.equal(r.candidati[0].nome, "For Her L'Eau");
+});
+test('benchmark: typo sigle punti MAC Creations MV3', async () => {
+  const rows = [{ id: 121, brand: 'M.A.C', name: 'Creations MV3', concentration: 'Eau de Parfum' }];
+  const r = evaluate(rows.map((x) => row(x.id, x.brand, x.name, x.concentration)), '', 'mac cretions mv3');
+  assert.equal(r.candidati[0]?.brand, 'M.A.C');
+  const f = await findResult(fakeSupabase({ perfumes: rows }), '', 'mac cretions mv3');
+  assert.equal(f.candidati[0]?.nome, 'Creations MV3');
+});
+test('benchmark: maison sola esatta Câline e Comin prima di parziali', () => {
+  for (const [q, exact] of [['Câline', 'Câline'], ['Comin', 'Comin']]) {
+    const r = evaluate([
+      row(131, exact, 'Creazione Uno'),
+      row(132, `Maison ${exact} Paris`, 'Creazione Due'),
+      row(133, `${exact} Extra`, 'Creazione Tre'),
+    ], '', q);
+    assert.equal(r.candidati[0].brand, exact, q);
+  }
+});
+test('benchmark: assenti veri nessuno, niente deboli plausibili', () => {
+  const rows = [
+    row(141, 'Velluto', 'Rosa'),
+    row(142, 'Nebbia', 'Mare'),
+    row(143, 'Quantico', 'Blu'),
+    row(144, 'Titanio', 'Grigio'),
+  ];
+  for (const q of ['Zqxwv Kjjhg', 'Velluto Quantico Inesistente', 'Nebbia di Titanio Zzz']) {
+    const r = evaluate(rows, '', q);
+    assert.equal(r.candidati.length, 0, q);
+    assert.equal(r.stato, 'nessuno', q);
+  }
+});
+test('benchmark: solo nome Angel Dust web rivenditore Fugazzi', () => {
+  const c = webToCandidates([
+    wr('https://50-ml.com/products/fugazzi-angel-dust-eau-de-parfum'),
+    wr('https://www.luckyscent.com/product/angel-dust-arcana-wildcraft'),
+  ], 'Angel Dust');
+  assert.ok(c.some((x) => x.brand === 'Fugazzi' && x.nome === 'Angel Dust'), JSON.stringify(c));
+});
+test('benchmark: Amouage Overture 41 numero finale, brand non 41', () => {
+  const c = webToCandidates([
+    wr('https://amouage.com/products/overture-41'),
+    wr('https://www.luckyscent.com/product/amouage-overture-41'),
+  ], 'Amouage Overture 41');
+  assert.ok(c.length >= 1);
+  assert.ok(c.every((x) => x.brand === 'Amouage' && /41/.test(x.nome)), JSON.stringify(c));
+});
+test('benchmark: Ex Nihilo Demon Dancer niente duplicato EX', () => {
+  const c = webToCandidates([
+    wr('https://www.luckyscent.com/product/ex-nihilo-demon-dancer'),
+    wr('https://ex-nihilo-paris.com/products/demon-dancer'),
+  ], 'Ex Nihilo Demon Dancer');
+  assert.ok(c.length >= 1);
+  assert.ok(c.every((x) => x.brand === 'Ex Nihilo' && x.nome === 'Demon Dancer'), JSON.stringify(c));
+  assert.equal(c.length, 1);
+});
+test('benchmark: typo maison Baronessa Cali web sbagliato scartato', () => {
+  const wrong = webToCandidates([
+    wr('https://www.luckyscent.com/product/altra-maison-rosa-antica'),
+  ], 'Baronesa Cali Rosa Antica');
+  assert.equal(wrong.length, 0);
+  const right = webToCandidates([
+    wr('https://www.luckyscent.com/product/baronessa-cali-rosa-antica'),
+  ], 'Baronesa Cali Rosa Antica');
+  assert.equal(right[0]?.brand, 'Baronessa Cali');
 });
