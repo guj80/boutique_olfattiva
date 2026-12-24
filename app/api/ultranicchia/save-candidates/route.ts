@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
 import { randomUUID } from 'crypto';
 import { foldPerfumeText, canonicalConcentration } from '@/lib/perfume-resolver';
-import { classifyCandidate } from '@/lib/potenziamenti.mjs';
+import { classifyCandidate, validateCandidateNotes } from '@/lib/potenziamenti.mjs';
 import { classifySourceUrl, officialHostForBrand } from '@/lib/source-policy';
 import { valutaFonteImport, isQuarantined } from '@/lib/provenienza.mjs';
 export const runtime = 'nodejs';
@@ -37,10 +37,22 @@ export async function POST(req: Request) {
     if (!cleanBrand || cleanBrand.length > 120 || !Array.isArray(candidates) || candidates.length === 0 || candidates.length > 200) return NextResponse.json({ error: 'Dati mancanti o non validi' }, { status: 400 });
     const supabaseAdmin = supabaseAdminClient();
     const brandPattern = cleanBrand.replace(/[%_\\]/g, '\\$&');
+    // Paginazione completa: PostgREST tronca a 1000 righe di default e un
+    // duplicato oltre il taglio risulterebbe "assente" (fail-open).
+    const fetchAll = async (build: (from: number, to: number) => any) => {
+      const rows: any[] = []; const pageSize = 1000;
+      for (let page = 0; page < 100; page += 1) {
+        const { data, error } = await build(page * pageSize, page * pageSize + pageSize - 1);
+        if (error) return { data: rows, error };
+        rows.push(...(data || []));
+        if (!data || data.length < pageSize) return { data: rows, error: null };
+      }
+      return { data: rows, error: new Error('verifica duplicati oltre 100000 righe: nessuna scrittura') };
+    };
     const [existingStaging, existingGlobal, existingCatalog] = await Promise.all([
-      supabaseAdmin.from('profumi_staging').select('nome,concentrazione').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']),
-      supabaseAdmin.from('ultranicchia_import').select('nome,concentrazione').ilike('brand', brandPattern),
-      supabaseAdmin.from('perfumes').select('name,concentration,top_notes,middle_notes,base_notes').ilike('brand', brandPattern),
+      fetchAll((from, to) => supabaseAdmin.from('profumi_staging').select('nome,concentrazione').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']).range(from, to)),
+      fetchAll((from, to) => supabaseAdmin.from('ultranicchia_import').select('nome,concentrazione').ilike('brand', brandPattern).range(from, to)),
+      fetchAll((from, to) => supabaseAdmin.from('perfumes').select('name,concentration,top_notes,middle_notes,base_notes').ilike('brand', brandPattern).range(from, to)),
     ]);
     // Sconosciuto non e' assente: se la verifica duplicati fallisce, zero
     // scritture. Mai fail-open verso duplicati in staging.
@@ -49,10 +61,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Verifica duplicati non riuscita: nessuna scrittura in staging.', dettaglio: queryError.message }, { status: 503 });
     }
     const seen = new Set<string>(); const seenNames = new Set<string>();
-    for (const r of existingStaging.data || []) remember(seen, seenNames, r.nome || '', r.concentrazione);
-    for (const r of existingGlobal.data || []) remember(seen, seenNames, r.nome || '', r.concentrazione);
+    for (const r of existingStaging.data) remember(seen, seenNames, r.nome || '', r.concentrazione);
+    for (const r of existingGlobal.data) remember(seen, seenNames, r.nome || '', r.concentrazione);
     const catalogSeen = new Set<string>(); const catalogNames = new Set<string>();
-    for (const r of existingCatalog.data || []) {
+    for (const r of existingCatalog.data) {
       if (text(r.top_notes) || text(r.middle_notes) || text(r.base_notes)) remember(catalogSeen, catalogNames, r.name || '', r.concentration);
     }
     // perfumes_id dichiarato deve corrispondere a brand/nome catalogo:
@@ -62,7 +74,7 @@ export async function POST(req: Request) {
       .filter((id: number | null): id is number => id !== null)));
     const catalogById = new Map<number, any>();
     if (declaredIds.length) {
-      const { data, error } = await supabaseAdmin.from('perfumes').select('id,brand,name').in('id', declaredIds);
+      const { data, error } = await supabaseAdmin.from('perfumes').select('id,brand,name,concentration').in('id', declaredIds);
       if (error) return NextResponse.json({ error: 'Verifica perfumes_id non riuscita: nessuna scrittura in staging.', dettaglio: error.message }, { status: 503 });
       for (const r of data || []) catalogById.set(Number(r.id), r);
     }
@@ -86,6 +98,10 @@ export async function POST(req: Request) {
           || foldPerfumeText(catalogRow.name || '') !== foldPerfumeText(nome)) {
           skipped.push({ nome, motivo: `perfumes_id ${perfumesId} non corrisponde a brand/nome catalogo` }); continue;
         }
+        const catalogConc = canonicalConcentration(catalogRow.concentration);
+        if (concentrazione && catalogConc && foldPerfumeText(concentrazione) !== foldPerfumeText(catalogConc)) {
+          skipped.push({ nome, motivo: `perfumes_id ${perfumesId} e' ${catalogConc}, candidato ${concentrazione}: concentrazione diversa` }); continue;
+        }
       }
       const fonteUrl = officialHttps(c?.fonte_url || c?.fonteUrl || c?.source_url);
       if (!fonteUrl) { skipped.push({ nome, motivo: 'fonte_url https ufficiale mancante' }); continue; }
@@ -99,6 +115,8 @@ export async function POST(req: Request) {
       // restano report, mai staging.
       const classe = classifyCandidate({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche, descrizione: text(c?.descrizione) });
       if (classe === 'C' || classe === 'D') { skipped.push({ nome, motivo: `classe ${classe}: note non dichiarate come piramide/note, non staging` }); continue; }
+      const noteError = validateCandidateNotes({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche });
+      if (noteError) { skipped.push({ nome, motivo: noteError }); continue; }
       // Dominio: l'host ufficiale noto lo decide il server (source-policy),
       // non il client. Aggregatori e rivenditori mai fonte di piramide.
       // Maison fuori allowlist: officialHost dichiarato obbligatorio e

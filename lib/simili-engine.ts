@@ -4,6 +4,7 @@
 // ogni motivazione è calcolata dai dati (accordi e note in comune).
 import cooc from '@/public/data/note-cooccurrence.json';
 import { formatPerfumeNote } from '@/lib/dictionary'; import { isEligibleForSuggestion } from '@/lib/catalogo-qualita';
+import { isQuarantined } from '@/lib/provenienza.mjs';
 
 export type SimiliMode = 'vicino' | 'sorprendimi';
 
@@ -354,6 +355,7 @@ export function rankSimilar(
 
   for (const row of pool) {
     if (!row.brand || !row.name) continue;
+    if (isQuarantined(row)) continue; // quarantena: mai suggerita
     if ((row.rating_count ?? 0) < minRatings) continue;
     const key = pairKey(row.brand, row.name);
     if (seedKeys.has(key)) continue;
@@ -529,8 +531,8 @@ export async function findSimilar(
   opts: RankOptions
 ): Promise<{ seeds: CatalogRow[]; notFound: string[]; results: SimiliResult[] }> {
   const resolved = await Promise.all(seedQueries.slice(0, 3).map((q) => resolveSeed(supabase, q)));
-  const seeds = resolved.map((r) => r.row).filter((r): r is CatalogRow => !!r);
-  const notFound = resolved.filter((r) => !r.row).map((r) => r.query);
+  const seeds = resolved.map((r) => r.row).filter((r): r is CatalogRow => !!r && !isQuarantined(r));
+  const notFound = resolved.filter((r) => !r.row || isQuarantined(r.row)).map((r) => r.query);
   if (seeds.length === 0) return { seeds, notFound, results: [] };
   const pool = await fetchPool(supabase, seeds);
   const results = rankSimilar(seeds, pool, opts);

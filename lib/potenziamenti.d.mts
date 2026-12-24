@@ -26,6 +26,8 @@ export function similarHonest<T = any>(target: T, rows: T[], opts?: { limit?: nu
   targetEligible: boolean; targetMissing: string[]; excludedIncomplete: number; results: SimilarHit<T>[];
 };
 export function classifyCandidate(c: any): 'A' | 'B' | 'C' | 'D';
+export function validateCandidateNotes(c: any): string | null;
+export function concentrationKey(v: unknown): string;
 export function buildStagingPayload(input: {
   brand: string; officialHost?: string; candidates: any[]; existing?: any[]; now?: string;
 }): { rows: StagingRow[]; skipped: { nome: string; motivo: string }[] };
