@@ -799,7 +799,7 @@ export default function ScannerPage() {
           <Link
             href="/collezione"
             style={{ borderColor: `${aura.primary}45` }}
-            className="flex items-center gap-2 rounded-full border bg-[#140D1C] px-4 py-2 text-xs font-semibold text-[#F6EFE4] transition hover:border-white/50"
+            className="touch-feedback flex min-h-[48px] items-center gap-2 rounded-full border bg-[#140D1C] px-4 py-2 text-xs font-semibold text-[#F6EFE4] hover:border-white/50"
           >
             <Library style={{ color: aura.primary }} className="h-3.5 w-3.5" />
             <span>Collezione</span>
@@ -830,7 +830,7 @@ export default function ScannerPage() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setMode(id)}
-                className={`relative flex min-h-[48px] items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                className={`touch-feedback relative flex min-h-[48px] items-center justify-center rounded-full text-xs font-semibold ${
                   active ? 'text-[#140D1C]' : 'text-[#B8A9C9] hover:text-[#F6EFE4]'
                 }`}
               >
@@ -919,7 +919,7 @@ export default function ScannerPage() {
                 disabled={extracting || !inputName.trim()}
                 aria-busy={extracting}
                 style={{ backgroundColor: aura.primary }}
-                className="flex min-h-[48px] min-w-[136px] shrink-0 items-center justify-center gap-2 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] transition hover:opacity-90 active:scale-[0.98] motion-reduce:transform-none disabled:opacity-40"
+                className="touch-feedback flex min-h-[48px] min-w-[136px] shrink-0 items-center justify-center gap-2 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] hover:opacity-90 disabled:opacity-40"
               >
                 {extracting ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -975,7 +975,7 @@ export default function ScannerPage() {
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  className="flex flex-col items-center justify-center gap-3 rounded-[22px] border border-white/10 bg-[#140D1C] p-6 transition hover:border-white/30"
+                  className="touch-feedback flex min-h-[48px] flex-col items-center justify-center gap-3 rounded-[22px] border border-white/10 bg-[#140D1C] p-6 hover:border-white/30"
                 >
                   <Camera style={{ color: aura.primary }} className="h-6 w-6" />
                   <span className="text-sm font-semibold text-[#F6EFE4]">
@@ -985,7 +985,7 @@ export default function ScannerPage() {
                 <button
                   type="button"
                   onClick={() => galleryInputRef.current?.click()}
-                  className="flex flex-col items-center justify-center gap-3 rounded-[22px] border border-white/10 bg-[#140D1C] p-6 transition hover:border-white/30"
+                  className="touch-feedback flex min-h-[48px] flex-col items-center justify-center gap-3 rounded-[22px] border border-white/10 bg-[#140D1C] p-6 hover:border-white/30"
                 >
                   <ImageIcon style={{ color: aura.primary }} className="h-6 w-6" />
                   <span className="text-sm font-semibold text-[#F6EFE4]">
@@ -1019,7 +1019,7 @@ export default function ScannerPage() {
                   onClick={() => handleExtract()}
                   disabled={extracting}
                   style={{ backgroundColor: aura.primary }}
-                  className="flex items-center gap-2 rounded-full px-6 py-3 text-xs font-bold text-[#140D1C]"
+                  className="touch-feedback flex min-h-[48px] items-center gap-2 rounded-full px-6 py-3 text-xs font-bold text-[#140D1C]"
                 >
                   {extracting && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
                   <span>{extracting ? 'Lettura...' : 'Identifica'}</span>
@@ -1063,7 +1063,7 @@ export default function ScannerPage() {
                 disabled={extracting || !inputUrl.trim()}
                 aria-busy={extracting}
                 style={{ backgroundColor: aura.primary }}
-                className="min-h-[48px] min-w-[136px] shrink-0 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] transition-transform active:scale-[0.98] motion-reduce:transform-none disabled:opacity-50"
+                className="touch-feedback min-h-[48px] min-w-[136px] shrink-0 rounded-[16px] px-6 py-3 text-xs font-bold text-[#140D1C] disabled:opacity-50"
               >
                 {extracting ? 'Verifica…' : 'Verifica'}
               </button>

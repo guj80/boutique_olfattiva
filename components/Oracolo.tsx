@@ -374,7 +374,7 @@ export function Oracolo() {
         initial: { y: '100%' },
         animate: { y: 0 },
         exit: { y: '100%' },
-        transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
+        transition: { duration: 0.26, ease: [0.22, 1, 0.36, 1] as [number, number, number, number] },
       };
 
   const canSend = draft.trim().length > 0 && !thinking;
@@ -394,24 +394,14 @@ export function Oracolo() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: prefersReducedMotion ? 1 : 0.6 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.25 }}
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+            whileTap={prefersReducedMotion ? { opacity: 0.9 } : { scale: 0.92, opacity: 0.84 }}
             style={{
               bottom: `calc(env(safe-area-inset-bottom, 0px) + ${FAB_BOTTOM_OFFSET_PX}px)`,
-              background:
-                'radial-gradient(circle at 30% 25%, var(--aura-1), color-mix(in srgb, var(--aura-1) 45%, var(--aura-2)))',
-              boxShadow: '0 12px 32px -10px var(--aura-1)',
+              backgroundColor: 'var(--aura-1)',
+              boxShadow: '0 14px 30px -16px rgba(0, 0, 0, 0.82)',
             }}
             className="fixed left-6 z-[35] sm:left-auto sm:right-6 flex h-14 w-14 items-center justify-center rounded-full text-[#08060C]"
           >
-            {!prefersReducedMotion && (
-              <motion.span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-full"
-                style={{ border: '2px solid var(--aura-1)' }}
-                animate={{ scale: [1, 1.45], opacity: [0.55, 0] }}
-                transition={{ duration: 2.6, repeat: Infinity, ease: 'easeOut' }}
-              />
-            )}
             <Wand2 className="relative h-6 w-6" />
           </motion.button>
         )}
@@ -426,10 +416,7 @@ export function Oracolo() {
             aria-modal="true"
             aria-label="CAMILLA, strumenti deterministici"
             {...sheetMotion}
-            style={{
-              background:
-                'radial-gradient(120% 55% at 50% -8%, color-mix(in srgb, var(--aura-1) 20%, transparent), transparent 62%), #08060C',
-            }}
+            style={{ backgroundColor: '#140D1C' }}
             className="fixed inset-0 z-[70] flex h-[100dvh] flex-col text-[#F6EFE4]"
           >
             {/* Header */}

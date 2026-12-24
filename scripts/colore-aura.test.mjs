@@ -29,8 +29,8 @@ test('accento scanner contrasto AA su testo scuro e sfondo', () => {
   assert.ok(contrast('#B8A9C9', '#140D1C') >= 4.5, 'testo muted su sfondo');
 });
 
-test('glow aura ridotto, velo piu presente', () => {
-  assert.match(aura, /opacity-20 blur-\[80px\]/);
-  assert.match(aura, /opacity-25 blur-\[90px\]/);
-  assert.match(aura, /from-\[#140D1C\]\/55 via-\[#140D1C\]\/78 to-\[#140D1C\]\/94/);
+test('effetto aura rimosso, fondo pulito', () => {
+  assert.match(aura, /data-clean-background="true"/);
+  assert.match(aura, /bg-\[#140D1C\]/);
+  assert.doesNotMatch(aura, /blur-|opacity-20|opacity-25|aura-grain|repeat: Infinity/);
 });

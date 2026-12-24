@@ -33,9 +33,7 @@ test('Verifica stabile in attesa', () => {
   assert.match(scanner, /Verifica…/);
 });
 
-test('glow ridotto 30-40% e bordi definiti', () => {
-  assert.match(globals, /--aura-1\) 17%/);
-  assert.match(globals, /--aura-1\) 22%/);
-  assert.doesNotMatch(globals, /--aura-1\) 28%/);
-  assert.doesNotMatch(globals, /--aura-1\) 35%/);
+test('nessun glow aura, ombra neutra e bordi definiti', () => {
+  assert.match(globals, /box-shadow: 0 16px 36px -20px rgba\(0, 0, 0, 0\.78\)/);
+  assert.doesNotMatch(globals, /color-mix\(in srgb, var\(--aura-1\)/);
 });
