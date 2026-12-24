@@ -184,3 +184,86 @@ test('fuori DB: EDP e EDT stesso nome non fusi', () => {
   const concs = c.map((x) => x.concentrazione);
   assert.ok(concs.includes('Eau de Toilette') && concs.includes('Eau de Parfum'), concs.join(','));
 });
+
+// --- Fetch DB: troncamento alfabetico e typo nell'ancora (semantica ilike) ---
+let findResult;
+before(async () => {
+  const out = mkdtempSync(join(tmpdir(), 'ricerca-fetch-'));
+  execFileSync('npx', ['tsc', 'lib/catalog-candidates.ts', '--outDir', out,
+    '--module', 'commonjs', '--target', 'es2020', '--moduleResolution', 'node',
+    '--esModuleInterop', '--skipLibCheck'], { stdio: 'pipe' });
+  const mod = await import(pathToFileURL(join(out, 'catalog-candidates.js')).href);
+  findResult = mod.findCatalogCandidateResult;
+});
+function ilikeRx(pat) {
+  return new RegExp('^' + pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i');
+}
+function fakeSupabase(tables) {
+  return {
+    from(table) {
+      const rows = tables[table] || [];
+      const filters = [];
+      const q = {
+        select() { return q; },
+        or(expr) {
+          const parts = expr.split(/,(?=[a-z_]+\.ilike\.)/).map((p) => {
+            const m = p.match(/^([a-z_]+)\.ilike\.(.*)$/); return { field: m[1], rx: ilikeRx(m[2]) };
+          });
+          filters.push((r) => parts.some(({ field, rx }) => rx.test(String(r[field] ?? ''))));
+          return q;
+        },
+        ilike(field, pat) { const rx = ilikeRx(pat); filters.push((r) => rx.test(String(r[field] ?? ''))); return q; },
+        order(field) { q._order = field; return q; },
+        limit(n) {
+          let data = rows.filter((r) => filters.every((f) => f(r)));
+          if (q._order) data = [...data].sort((a, b) => String(a[q._order]).localeCompare(String(b[q._order])));
+          return Promise.resolve({ data: data.slice(0, n) });
+        },
+      };
+      return q;
+    },
+  };
+}
+test('fetch: nome solo comune "Rose" non troncato fuori dai primi alfabetici', async () => {
+  const many = Array.from({ length: 800 }, (_, i) => ({
+    id: i + 1, brand: 'Maison ' + i, name: 'A Rose Number ' + String(i).padStart(4, '0'), concentration: 'Eau de Parfum',
+  }));
+  many.push({ id: 9999, brand: 'Maison Vera', name: 'Rose', concentration: 'Eau de Parfum' });
+  const r = await findResult(fakeSupabase({ perfumes: many }), '', 'Rose');
+  assert.ok(r.candidati.some((c) => c.nome === 'Rose' && c.brand === 'Maison Vera'), JSON.stringify(r.candidati));
+});
+test('fetch: typo consonante caduta nell ancora "Dior Sauvge"', async () => {
+  const rows = [
+    { id: 1, brand: 'Dior', name: 'Sauvage', concentration: 'Eau de Toilette' },
+    { id: 2, brand: 'Dior', name: 'Sauvage', concentration: 'Eau de Parfum' },
+  ];
+  const r = await findResult(fakeSupabase({ perfumes: rows }), '', 'Dior Sauvge');
+  assert.equal(r.candidati[0]?.nome, 'Sauvage');
+  assert.equal(r.stato, 'plausibile');
+});
+test('concentrazione richiesta, catalogo ignoto: sotto la variante certa, differenza dichiarata', () => {
+  const r = evaluate([
+    row(21, 'Dior', 'Sauvage', null),
+    row(22, 'Dior', 'Sauvage', 'Eau de Toilette'),
+  ], 'Dior', 'Sauvage', 'Eau de Toilette');
+  assert.equal(r.candidati[0].concentrazione, 'Eau de Toilette');
+  const ignoto = r.candidati.find((c) => !c.concentrazione);
+  if (ignoto) assert.match(ignoto.differenze.join(' '), /non dichiarata/);
+});
+test('adiacente extract nome/link: resolver trova accento, typo ancora, nome comune', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'resolver-'));
+  execFileSync('npx', ['tsc', 'lib/perfume-resolver.ts', '--outDir', out,
+    '--module', 'commonjs', '--target', 'es2020', '--moduleResolution', 'node',
+    '--esModuleInterop', '--skipLibCheck'], { stdio: 'pipe' });
+  const { resolveCatalogPerfume } = await import(pathToFileURL(join(out, 'perfume-resolver.js')).href);
+  const many = Array.from({ length: 800 }, (_, i) => ({
+    id: i + 1, brand: 'Maison ' + i, name: 'A Rose Number ' + String(i).padStart(4, '0'), concentration: 'Eau de Parfum',
+  }));
+  many.push({ id: 9999, brand: 'Maison Vera', name: 'Rose', concentration: 'Eau de Parfum' });
+  many.push({ id: 10000, brand: 'Theodoros Kalotinis', name: 'Gardénia', concentration: 'Eau de Parfum' });
+  many.push({ id: 10001, brand: 'Dior', name: 'Sauvage', concentration: 'Eau de Toilette' });
+  const sb = fakeSupabase({ perfumes: many });
+  assert.equal((await resolveCatalogPerfume(sb, 'Rose')).primary?.brand, 'Maison Vera');
+  assert.equal((await resolveCatalogPerfume(sb, 'Theodoros Kalotinis Gardenia')).primary?.name, 'Gardénia');
+  assert.equal((await resolveCatalogPerfume(sb, 'Dior Sauvge', 'Eau de Toilette')).primary?.name, 'Sauvage');
+});
