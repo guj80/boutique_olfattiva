@@ -406,3 +406,39 @@ test('rerun: soglia web, varianti con troppe parole extra fuori', () => {
   assert.ok(c.every((x) => !/Intense Night/.test(x.nome)), JSON.stringify(c));
   assert.ok(c.some((x) => /Vanilla Haze/.test(x.nome)), JSON.stringify(c));
 });
+
+test('finale: maison ripetuta nel nome dedupe, EDP/Extrait distinti', () => {
+  const c = webToCandidates([
+    wr('https://fugazzifragrances.com/products/angel-dust-eau-de-parfum'),
+    wr('https://www.fragrantica.com/perfume/Fugazzi/Fugazzi-Angel-Dust-73921.html'),
+    wr('https://fugazzifragrances.com/products/angel-dust-extrait-de-parfum'),
+  ], 'Fugazzi Angel Dust');
+  const fugazzi = c.filter((x) => x.brand === 'Fugazzi' && x.nome === 'Angel Dust');
+  assert.equal(fugazzi.length, 2, JSON.stringify(c));
+  assert.deepEqual(fugazzi.map((x) => x.concentrazione).sort(), ['Eau de Parfum', 'Extrait de Parfum']);
+  assert.ok(c.every((x) => !/^Fugazzi Angel/.test(x.nome)), JSON.stringify(c));
+});
+
+test('finale: solo nome, extrait senza maison e campione 2ml esclusi', () => {
+  const c = webToCandidates([
+    wr('https://fugazzifragrances.com/products/angel-dust-eau-de-parfum'),
+    wr('https://fugazzifragrances.com/products/angel-dust-extrait-de-parfum'),
+    wr('https://www.luckyscent.com/product/angel-dust-extrait'),
+    wr('https://www.luckyscent.com/product/fugazzi-angel-dust-2ml-sample'),
+    wr('https://50-ml.com/products/angel-dust-sample-2-ml'),
+  ], 'Angel Dust');
+  assert.equal(c.length, 2, JSON.stringify(c));
+  assert.ok(c.every((x) => x.brand === 'Fugazzi' && x.nome === 'Angel Dust'), JSON.stringify(c));
+  assert.deepEqual(c.map((x) => x.concentrazione).sort(), ['Eau de Parfum', 'Extrait de Parfum']);
+});
+
+test('finale: Byredo Havana Tonka campaign esclusa, identità pulita resta', () => {
+  const c = webToCandidates([
+    wr('https://www.byredo.com/products/havana-tonka'),
+    wr('https://www.byredo.com/products/havana-tonka-campaign'),
+    wr('https://www.luckyscent.com/product/byredo-havana-tonka-campaign'),
+  ], 'Byredo Havana Tonka');
+  assert.equal(c.length, 1, JSON.stringify(c));
+  assert.equal(c[0].brand, 'Byredo');
+  assert.equal(c[0].nome, 'Havana Tonka');
+});

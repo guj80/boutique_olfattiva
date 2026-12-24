@@ -127,6 +127,21 @@ function stripConcentrationPhrase(nome: string): { nome: string; conc: string | 
   return { nome, conc: null };
 }
 /** "Fugazzi Fragrances" e "Fugazzi" sono la stessa maison. */
+const CONC_TOKENS = new Set(['extrait','eau','de','parfum','toilette','cologne','edp','edt','edc']);
+const SAMPLE_TOKENS = new Set(['sample','samples','vial','vials','miniature','mini','decant','decants','campione','campioni','discovery']);
+const CAMPAIGN_TOKENS = new Set(['campaign','campagna']);
+/** Maison ripetuta nel nome (Fugazzi / Fugazzi Angel Dust) = stessa identità. */
+function stripRepeatedBrand(nome: string, brand: string): string {
+  const bt = extractSearchTokens(brand);
+  let nt = extractSearchTokens(nome);
+  while (bt.length && nt.length > bt.length && nt.slice(0, bt.length).join(' ') === bt.join(' ')) {
+    nt = nt.slice(bt.length);
+  }
+  while (bt.length && nt.length > bt.length && nt.slice(-bt.length).join(' ') === bt.join(' ')) {
+    nt = nt.slice(0, -bt.length);
+  }
+  return nt.length ? titleCase(nt.join(' ')) : nome;
+}
 function normalizeBrand(brand: string): string {
   const tokens = extractSearchTokens(brand);
   if (tokens.length > 1 && ['fragrances', 'fragrance'].includes(tokens[tokens.length - 1])) {
@@ -147,6 +162,15 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     let pathSegs: string[] = [];
     try { pathSegs = new URL(r.url).pathname.toLowerCase().split('/').filter(Boolean); } catch { continue; }
     if (host.startsWith('news.') || pathSegs.some((s) => NEWS_SEGMENTS.has(s))) continue;
+    // Campioni/formati prova e pagine campaign non sono identità prodotto,
+    // salvo richiesta esplicita nella query.
+    const resultTokens = extractSearchTokens(`${r.url.replace(/[-_/.]/g, ' ')} ${r.title || ''}`);
+    const queryAsksSample = queryTokens.some((t) => SAMPLE_TOKENS.has(t) || t === '2ml');
+    const queryAsksCampaign = queryTokens.some((t) => CAMPAIGN_TOKENS.has(t));
+    const isSample = resultTokens.some((t) => SAMPLE_TOKENS.has(t) || t === '2ml' || t === '1ml')
+      || /\b(?:1[.,]5|2)\s*ml\b/.test(`${r.url} ${r.title || ''}`.toLowerCase().replace(/[-_]/g, ' '));
+    if (isSample && !queryAsksSample) continue;
+    if (resultTokens.some((t) => CAMPAIGN_TOKENS.has(t)) && !queryAsksCampaign) continue;
     const allowed = parseAllowedLink(r.url);
     const reference = allowed.ok ? null : parseReferenceSlug(r.url);
     let brand = '', nome = '', sourceType: WebSourceType;
@@ -160,7 +184,8 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
         try { return decodeURIComponent(new URL(r.url).pathname.split('/').filter(Boolean).pop() || ''); }
         catch { return ''; }
       })();
-      const slugTokens = extractSearchTokens(lastSeg.replace(/[-_+]/g, ' '));
+      const slugTokens = extractSearchTokens(lastSeg.replace(/[-_+]/g, ' '))
+        .filter((t) => !CONC_TOKENS.has(t));
       if (brand) {
         const brandTokens = extractSearchTokens(brand);
         const nameTokens = slugTokens.filter((t) => !brandTokens.includes(t));
@@ -220,7 +245,11 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     if (!brand || !nome) continue;
     brand = normalizeBrand(brand);
     const stripped = stripConcentrationPhrase(nome);
-    nome = stripped.nome;
+    nome = stripRepeatedBrand(stripped.nome, brand);
+    // Concentrazione non è mai maison: slug solo nome+Extrait senza casa
+    // dichiarata è duplicato senza maison, non candidato.
+    if (extractSearchTokens(brand).every((t) => CONC_TOKENS.has(t))) continue;
+    if (extractSearchTokens(nome).every((t) => CONC_TOKENS.has(t))) continue;
     // Parsing numerico spazzatura (brand "100", nome "9353", ID articolo):
     // numeri puri ammessi solo se l'utente li ha scritti nella query.
     const brandTokens = extractSearchTokens(brand);
@@ -281,7 +310,19 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       brandDalCatalogo: false, conflittoConcentrazione: false,
     });
   }
-  const sorted = out.sort((a, b) => b.score - a.score || a.brand.localeCompare(b.brand));
+  // Duplicato senza maison: slug solo nome+concentrazione spezzato in
+  // brand "Angel" / nome "Dust" quando esiste già identità nome esatto
+  // con stessa concentrazione (Fugazzi Angel Dust Extrait).
+  const exactName = out.filter((c) => foldPerfumeText(c.nome) === foldPerfumeText(query));
+  const cleaned = out.filter((c) => {
+    const splitName = foldPerfumeText(`${c.brand} ${c.nome}`) === foldPerfumeText(query)
+      && foldPerfumeText(c.nome) !== foldPerfumeText(query);
+    if (!splitName) return true;
+    const bucket = concentrationBucket(c.concentrazione || '');
+    return !exactName.some((e) => e !== c
+      && (!bucket || concentrationBucket(e.concentrazione || '') === bucket));
+  });
+  const sorted = cleaned.sort((a, b) => b.score - a.score || a.brand.localeCompare(b.brand));
   // Dedupe stessa identità da URL varianti (Fragrantica/Parfumo/rivenditore):
   // concentrazione nota distinta resta distinta (EDP ≠ Extrait), ma la
   // variante senza concentrazione dichiarata non duplica quella nota.
