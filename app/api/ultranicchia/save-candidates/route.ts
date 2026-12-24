@@ -4,7 +4,7 @@ import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
 import { randomUUID } from 'crypto';
 import { foldPerfumeText, canonicalConcentration } from '@/lib/perfume-resolver';
 import { classifyCandidate, validateCandidateNotes } from '@/lib/potenziamenti.mjs';
-import { classifySourceUrl, officialHostForBrand } from '@/lib/source-policy';
+import { classifyImportSourceUrl, officialHostForBrand } from '@/lib/source-policy';
 import { valutaFonteImport, isQuarantined } from '@/lib/provenienza.mjs';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -103,45 +103,75 @@ export async function POST(req: Request) {
           skipped.push({ nome, motivo: `perfumes_id ${perfumesId} e' ${catalogConc}, candidato ${concentrazione}: concentrazione diversa` }); continue;
         }
       }
-      const fonteUrl = officialHttps(c?.fonte_url || c?.fonteUrl || c?.source_url);
-      if (!fonteUrl) { skipped.push({ nome, motivo: 'fonte_url https ufficiale mancante' }); continue; }
       const noteTesta = notesText(c?.note_testa || c?.top_notes);
       const noteCuore = notesText(c?.note_cuore || c?.middle_notes);
       const noteFondo = notesText(c?.note_fondo || c?.base_notes);
       const noteGeneriche = notesText(c?.note || c?.notes);
-      if (!noteTesta && !noteCuore && !noteFondo && !noteGeneriche) { skipped.push({ nome, motivo: 'note vuote: non inventare' }); continue; }
-      // Gate provenance: solo A (piramide dichiarata) o B (note senza livelli)
-      // entrano in staging needs_review; C (solo descrizione) e D (non dichiarate)
-      // restano report, mai staging.
-      const classe = classifyCandidate({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche, descrizione: text(c?.descrizione) });
-      if (classe === 'C' || classe === 'D') { skipped.push({ nome, motivo: `classe ${classe}: note non dichiarate come piramide/note, non staging` }); continue; }
-      const noteError = validateCandidateNotes({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche });
-      if (noteError) { skipped.push({ nome, motivo: noteError }); continue; }
-      // Dominio: l'host ufficiale noto lo decide il server (source-policy),
-      // non il client. Aggregatori e rivenditori mai fonte di piramide.
-      // Maison fuori allowlist: officialHost dichiarato obbligatorio e
-      // corrispondente, riga needs_review non promuovibile finche' una
-      // revisione umana non conferma dominio e URL finale (redirect).
-      const serverHost = officialHostForBrand(cleanBrand);
-      const gate = valutaFonteImport({ fonteUrl, officialHostServer: serverHost, officialHostClient: text(officialHost) || null });
-      if (!gate.ok) { skipped.push({ nome, motivo: gate.motivo }); continue; }
-      const source = classifySourceUrl(fonteUrl);
-      if (source.sourceType === 'casa' && source.brand && source.brand.toLowerCase() !== cleanBrand.toLowerCase()) {
-        skipped.push({ nome, motivo: `fonte di altra maison: ${source.brand}` }); continue;
+      const identityOnly = c?.identityOnly === true || (!noteTesta && !noteCuore && !noteFondo && !noteGeneriche);
+      if (identityOnly && c?.identityOnly !== true && !text(c?.evidenza)) { skipped.push({ nome, motivo: 'note vuote: non inventare' }); continue; }
+      const classe = identityOnly ? 'identita' : classifyCandidate({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche, descrizione: text(c?.descrizione) });
+      if (!identityOnly && (classe === 'C' || classe === 'D')) { skipped.push({ nome, motivo: `classe ${classe}: note non dichiarate come piramide/note, non staging` }); continue; }
+      if (!identityOnly) {
+        const noteError = validateCandidateNotes({ note_testa: noteTesta, note_cuore: noteCuore, note_fondo: noteFondo, note_olfattive: noteGeneriche });
+        if (noteError) { skipped.push({ nome, motivo: noteError }); continue; }
       }
+      const rawFonti = Array.isArray(c?.fonti) && c.fonti.length
+        ? c.fonti
+        : [{ url: c?.fonte_url || c?.fonteUrl || c?.source_url, tipo: c?.sourceType, host: c?.sourceHost || c?.officialHost, label: c?.sourceLabel, adapter: c?.adapter, evidenza: c?.evidenza }];
+      const fontiValide: any[] = [];
+      let fonteErrore = '';
+      for (const rawFonte of rawFonti.slice(0, 8)) {
+        const url = officialHttps(rawFonte?.url || rawFonte?.fonte_url);
+        if (!url) { fonteErrore = 'fonte https mancante'; continue; }
+        const classified = classifyImportSourceUrl(url);
+        if (!classified.ok) { fonteErrore = classified.reason; continue; }
+        if (classified.brand && classified.brand.toLowerCase() !== cleanBrand.toLowerCase()) {
+          fonteErrore = `fonte di altra maison: ${classified.brand}`; continue;
+        }
+        const declaredType = text(rawFonte?.tipo || rawFonte?.sourceType || c?.sourceType);
+        const sourceType = classified.verified ? classified.sourceType : (declaredType || 'sconosciuta');
+        const gate = valutaFonteImport({
+          fonteUrl: url,
+          officialHostServer: officialHostForBrand(cleanBrand),
+          officialHostClient: text(officialHost) || null,
+          sourceType,
+          sourceHostClient: text(rawFonte?.host || c?.sourceHost || c?.officialHost) || classified.host,
+        });
+        if (!gate.ok) { fonteErrore = gate.motivo; continue; }
+        fontiValide.push({
+          url, host: classified.host, tipo: gate.fonte.tipo, label: text(rawFonte?.label) || classified.host,
+          adapter: text(rawFonte?.adapter) || 'pagina-prodotto',
+          evidenza: text(rawFonte?.evidenza) || text(c?.evidenza) || null,
+          host_ufficiale_verificato_server: gate.host_ufficiale_verificato_server,
+          diritti_quarantena: gate.diritti_quarantena === true,
+          redirect_non_verificato: c?.redirectVerificato === true ? false : gate.redirect_non_verificato,
+        });
+      }
+      if (!fontiValide.length) { skipped.push({ nome, motivo: fonteErrore || 'fonte https mancante' }); continue; }
+      const rank = (tipo: string) => tipo === 'ufficiale' || tipo === 'casa' ? 0 : tipo === 'rivenditore' ? 1 : tipo === 'riferimento' ? 2 : 3;
+      fontiValide.sort((a, b) => rank(a.tipo) - rank(b.tipo));
+      const fonteUrl = fontiValide[0].url;
+      const gate = {
+        fonte: { tipo: fontiValide[0].tipo },
+        host_ufficiale_verificato_server: fontiValide[0].host_ufficiale_verificato_server,
+        redirect_non_verificato: fontiValide[0].redirect_non_verificato,
+        diritti_quarantena: fontiValide.some((f) => f.diritti_quarantena),
+      };
       remember(seen, seenNames, nome, concentrazione);
       if (perfumesId !== null) seenPerfumesIds.add(perfumesId);
       const ora = new Date().toISOString();
-      const tipoLivello = classe === 'A' ? 'piramide_ufficiale_dichiarata' : 'piramide_parziale_dichiarata';
+      const tipoLivello = classe === 'identita' ? 'identita_senza_note' : gate.fonte.tipo === 'ufficiale' ? (classe === 'A' ? 'piramide_ufficiale_dichiarata' : 'piramide_parziale_dichiarata') : 'note_dichiarate_fonte_da_confermare';
       const provenance = [['note_testa', noteTesta, tipoLivello], ['note_cuore', noteCuore, tipoLivello], ['note_fondo', noteFondo, tipoLivello], ['note_olfattive', noteGeneriche, 'note_dichiarate_senza_livelli']]
         .filter(([, v]) => v).map(([campo, v, tipo]) => ({ campo, valori: String(v).split(',').map((x) => x.trim()).filter(Boolean), url: fonteUrl, tipo, rilevata_il: ora }));
       // fonte_dettagli lo costruisce il server: quello del client non entra
       // (provenance/classe/perfumes_id non sono autodichiarabili).
       const dettagli = [{
-        url: fonteUrl, tipo: 'fonte_dichiarata_non_verificata_contenuto', rilevata_il: ora, classe,
+        url: fonteUrl, tipo: 'fonti_dichiarate_da_confermare', rilevata_il: ora, classe,
         perfumes_id: perfumesId, host_ufficiale_verificato_server: gate.host_ufficiale_verificato_server,
-        fonte_tipo: gate.fonte.tipo, redirect_non_verificato: gate.redirect_non_verificato,
-        promuovibile: false, provenance,
+        fonte_tipo: gate.fonte.tipo, fonti: fontiValide, diritti_quarantena: gate.diritti_quarantena, redirect_non_verificato: gate.redirect_non_verificato,
+        evidenza: text(c?.evidenza) || null, url_finale: officialHttps(c?.url_finale || c?.finalUrl) || fonteUrl,
+        foto: null, foto_diritto: 'nessuna foto importata senza diritto registrato',
+        bozza_identita: identityOnly, promuovibile: false, provenance,
       }];
       rows.push({
         batch_id: stagingId, brand_input: cleanBrand, brand_canonico: cleanBrand, nome,

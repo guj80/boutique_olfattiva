@@ -7,9 +7,11 @@ test('piramide lineare mai distribuita per volatilita',()=>{
   assert.doesNotMatch(read('lib/ultranicchia-enrich.ts'),/distribuisci esattamente quelle note nei 3 strati per volatilita/);
   assert.match(read('lib/ultranicchia-enrich.ts'),/note_lineari_non_piramide/);
 });
-test('enrich solo casa ufficiale, niente rivenditore piramide',()=>{
-  assert.match(read('lib/ultranicchia-enrich.ts'),/casa_ufficiale_non_nota/);
-  assert.doesNotMatch(read('lib/ultranicchia-enrich.ts'),/RETAILER_HOSTS\]/);
+test('enrich multi-fonte dichiarato: casa prima, negozio/riferimento mai ufficiali',()=>{
+  const s=read('lib/ultranicchia-enrich.ts');
+  assert.match(s,/classifyImportSourceUrl/);
+  assert.match(s,/diritti_quarantena/);
+  assert.match(s,/promuovibile: false/);
 });
 test('bottle-image SSRF: DNS, redirect manuali, streaming, niente proxy terzi',()=>{
   const s=read('app/api/bottle-image/route.ts');
