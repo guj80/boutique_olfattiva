@@ -96,17 +96,17 @@ export function normalizeFamily(raw?: string | null): PureFamily | null {
   const s = (raw || '').toLowerCase().trim();
   if (!s) return null;
   if (s.includes('marin') || s.includes('acquat') || s.includes('ozon') || s.includes('aquat')) return 'Marina';
-  if (s.includes('gourmand') || s.includes('vanigl') || s.includes('dolce') || s.includes('sweet')) return 'Gourmand';
-  if (s.includes('cuoi') || s.includes('leather') || s.includes('tabacc')) return 'Cuoiata';
-  if (s.includes('musch') || s.includes('pulit') || s.includes('talc') || s.includes('powdery') || s.includes('musk')) return 'Muschiata';
+  if (s.includes('gourmand')) return 'Gourmand';
+  if (s.includes('cuoi') || s.includes('leather') || s.includes('leathery')) return 'Cuoiata';
+  if (s.includes('muschiat') || s.includes('musky') || s.includes('musk')) return 'Muschiata';
   if (s.includes('speziat') || s.includes('spicy')) return 'Speziata';
   if (s.includes('verd') || s.includes('green')) return 'Verde';
   if (s.includes('fruttat') || s.includes('fruity')) return 'Fruttata';
   if (s.includes('agrum') || s.includes('esperid') || s.includes('citrus')) return 'Agrumata';
-  if (s.includes('ambrat') || s.includes('oriental') || s.includes('incens') || s.includes('resin') || s.includes('amber')) return 'Ambrata';
+  if (s.includes('ambrat') || s.includes('amber')) return 'Ambrata';
   if (s.includes('floreal') || s.includes('fiorit') || s.includes('floral')) return 'Floreale';
   if (s.includes('aromatic') || s.includes('fouger') || s.includes('fougèr')) return 'Aromatica';
-  if (s.includes('legnos') || s.includes('bois') || s.includes('chypre') || s.includes('oud') || s.includes('woody')) return 'Legnosa';
+  if (s.includes('legnos') || s.includes('woody')) return 'Legnosa';
   return null;
 }
 

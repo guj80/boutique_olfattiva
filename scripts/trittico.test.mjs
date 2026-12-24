@@ -78,7 +78,7 @@ test('Muschiata/Ambrata lessicali da nota esatta, mai approssimate', () => {
     mk('Oak','Oakmoss, Cedar'), mk('Quercia','Muschio di Quercia, Cedar'), mk('Moss','Moss, Cedar'), mk('Muscat','Muscat Grape, Cedar'),
     mk('Powdery','Powdery, Cedar'), mk('Resina','Labdanum, Benzoin'), mk('Ambrette','Ambrette, Cedar'), mk('Ambroxan','Ambroxan, Cedar')];
   assert.deepEqual(selectExactCandidates(rows,{family:'Muschiata',pairKey}).map(r=>r.brand), ['Musk','Muschio']);
-  assert.deepEqual(selectExactCandidates(rows,{family:'Ambrata',pairKey}).map(r=>r.brand), ['Ambra','AmbraGrigia','Ambergris']);
+  assert.deepEqual(selectExactCandidates(rows,{family:'Ambrata',pairKey}).map(r=>r.brand), ['Ambra']);
 });
 
 import { familyDominance, expertShortlist, dataQualityFlags } from '../lib/trittico-exatto.mjs';

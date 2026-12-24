@@ -15,6 +15,7 @@ export interface EnrichedPerfumeData {
   note_fondo: string | null;
   naso: string | null;
   famiglia_originale: string | null;
+  note_lineari?: string | null;
 }
 
 export interface EnrichContext {
@@ -27,7 +28,7 @@ function isEnrichedData(data: unknown): data is EnrichedPerfumeData {
   if (!data || typeof data !== 'object') return false;
   const d = data as Record<string, unknown>;
   const ok = (v: unknown) => v === undefined || v === null || typeof v === 'string';
-  return ok(d.note_testa) && ok(d.note_cuore) && ok(d.note_fondo) && ok(d.naso) && ok(d.famiglia_originale);
+  return ok(d.note_testa) && ok(d.note_cuore) && ok(d.note_fondo) && ok(d.note_lineari) && ok(d.naso) && ok(d.famiglia_originale);
 }
 
 function cleanField(v: string | null | undefined): string | null {
@@ -97,9 +98,10 @@ export async function enrichStagingPerfume(
     updatePayload: { stato: 'needs_review', motivo_review: [motivo] },
   });
   if (!hasTavilyKey()) return notFound('ricerca_non_configurata');
+  if (!officialHostForBrand(brand)) return notFound('casa_ufficiale_non_nota');
 
   const officialHost = officialHostForBrand(brand);
-  const domains = officialHost ? [officialHost, ...RETAILER_HOSTS] : RETAILER_HOSTS;
+  const domains = officialHost ? [officialHost] : []; // piramide solo casa ufficiale; rivenditore mai fonte piramide
 
   // 1. Una sola ricerca, solo domini ammessi.
   const budget1 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
@@ -171,11 +173,11 @@ ${contextText.slice(0, 6000)}
 
 REGOLE TASSATIVE:
 1. Se la fonte divide le note in Testa, Cuore e Fondo, rispetta quella divisione (in italiano, separate da virgola).
-2. Se la fonte elenca le note senza dividerle, distribuisci esattamente quelle note nei 3 strati per volatilita, senza aggiungerne.
+2. Se la fonte elenca le note senza dividerle, mettile in note_lineari e lascia testa/cuore/fondo null: mai distribuire per volatilita.
 3. Ogni ingrediente in un solo strato. Niente note assenti dal testo, niente profumi correlati.
 4. "naso" e "famiglia_originale" solo se scritti nella fonte, altrimenti null.
 5. Rispondi SOLO con JSON valido:
-{"note_testa": null, "note_cuore": null, "note_fondo": null, "naso": null, "famiglia_originale": null}`;
+{"note_testa": null, "note_cuore": null, "note_fondo": null, "note_lineari": null, "naso": null, "famiglia_originale": null}`;
 
   // 3. Una sola chiamata IA, tetto controllato prima.
   let budgetReason = '';
@@ -219,8 +221,18 @@ REGOLE TASSATIVE:
         normalizeFamily(cleanField(aiResult.data.famiglia_originale)) ||
         cleanField(aiResult.data.famiglia_originale),
     };
-    const hasAnyNote = Boolean(normalized.note_testa || normalized.note_cuore || normalized.note_fondo);
-    const hasFullPyramid = Boolean(normalized.note_testa && normalized.note_cuore && normalized.note_fondo);
+    const srcFold = foldKey(contextText);
+    const inSource = (v: string | null) => v ? v.split(',').map((n)=>n.trim()).filter((n)=>srcFold.includes(foldKey(n))).join(', ') || null : null;
+    normalized.note_testa = inSource(normalized.note_testa);
+    normalized.note_cuore = inSource(normalized.note_cuore);
+    normalized.note_fondo = inSource(normalized.note_fondo);
+    const lineari = inSource(cleanField(aiResult.data.note_lineari));
+    if (lineari) { normalized.note_lineari = lineari; }
+    if (normalized.naso && !srcFold.includes(foldKey(normalized.naso))) normalized.naso = null;
+    const noteCount = [normalized.note_testa, normalized.note_cuore, normalized.note_fondo].filter(Boolean).join(',').split(',').filter((x)=>x.trim()).length;
+    const levels = [normalized.note_testa, normalized.note_cuore, normalized.note_fondo].filter(Boolean).length;
+    const hasAnyNote = noteCount > 0;
+    const hasFullPyramid = levels === 3 && noteCount >= 3;
     return {
       status: 'success',
       data: normalized,
@@ -232,8 +244,8 @@ REGOLE TASSATIVE:
         naso: normalized.naso,
         famiglia_originale: normalized.famiglia_originale,
         dati_completi: hasFullPyramid,
-        stato: hasAnyNote ? 'pending' : 'needs_review',
-        motivo_review: hasAnyNote ? [] : ['note_non_trovate_in_fonte'],
+        stato: hasFullPyramid ? 'pending' : 'needs_review',
+        motivo_review: hasFullPyramid ? [] : [lineari ? 'note_lineari_non_piramide' : hasAnyNote ? 'piramide_parziale' : 'note_non_trovate_in_fonte'],
         fonte_dettagli: [
           {
             fonte: fonte.source.sourceType === 'casa' ? 'sito_casa' : 'rivenditore_autorizzato',

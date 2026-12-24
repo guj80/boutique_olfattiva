@@ -53,12 +53,12 @@ export async function POST(req: Request) {
       auth: { persistSession: false, autoRefreshToken: false },
       global: { headers: { Authorization: `Bearer ${(auth as any).token}` } },
     });
-    const { data } = await userClient.from('profumi').select('brand,nome').limit(300);
+    const { data } = await userClient.from('profumi').select('brand,nome').order('brand').range(0,1999);
     owned = (data || []).map((r:any)=>`${r.brand} ${r.nome}`);
   } catch {}
 
-  if (SIMILI_PATTERN.test(message)) {
-    const seed = extractSeed(message);
+  if (SIMILI_PATTERN.test(message) && !/non mi piace|non piace|odio|detesto/i.test(message)) {
+    const seed = extractSeed(message) || (()=>{ const prev=[...messages].reverse().filter((m:any)=>m?.role==='user').slice(1); for(const m of prev){ const s=typeof m?.content==='string'?extractSeed(m.content):null; if(s) return s; } return null; })();
     if (!seed) {
       return NextResponse.json({
         reply:
@@ -85,7 +85,7 @@ export async function POST(req: Request) {
         });
       }
       return NextResponse.json({
-        reply: `Partendo da ${seedLabel} (${mode === 'sorprendimi' ? 'stessa anima, struttura diversa' : 'vicini'}), questi sono i risultati reali dal catalogo, ordinati per somiglianza calcolata su note e accordi. Inizia dal primo: e il piu vicino per costruzione, non per opinione.`,
+        reply: `Partendo da ${seedLabel} (${mode === 'sorprendimi' ? 'stessa anima, struttura diversa' : 'vicini'}), questi sono risultati reali dal catalogo con evidenza condivisa dichiarata nel motivo; ordine con penalita' popolarita' e diversita' maison, quindi il primo non e' necessariamente il piu' vicino in assoluto.`,
         simili: found.results.map((r: any) => ({
           brand: r.brand,
           nome: r.nome,

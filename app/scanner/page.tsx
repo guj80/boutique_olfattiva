@@ -570,13 +570,13 @@ export default function ScannerPage() {
         supabase
           .from('ultranicchia_import')
           .update({ immagine_url: publicUrl })
-          .ilike('brand', cleanBrand)
-          .ilike('nome', cleanNome),
+          .ilike('brand', cleanBrand.replace(/[%_\\]/g, '\\$&'))
+          .ilike('nome', cleanNome.replace(/[%_\\]/g, '\\$&')),
         supabase
           .from('profumi')
           .update({ url_foto_vetrina: publicUrl })
-          .ilike('brand', cleanBrand)
-          .ilike('nome', cleanNome),
+          .ilike('brand', cleanBrand.replace(/[%_\\]/g, '\\$&'))
+          .ilike('nome', cleanNome.replace(/[%_\\]/g, '\\$&')),
       ]);
 
       setDraft((prev) => (prev ? { ...prev, url_foto_vetrina: publicUrl } : prev));
@@ -606,8 +606,8 @@ export default function ScannerPage() {
         await supabase
           .from('ultranicchia_import')
           .update({ immagine_url: finalBottleUrl })
-          .ilike('brand', cleanBrand)
-          .ilike('nome', cleanNome);
+          .ilike('brand', cleanBrand.replace(/[%_\\]/g, '\\$&'))
+          .ilike('nome', cleanNome.replace(/[%_\\]/g, '\\$&'));
       }
 
       const unifiedNotes =
@@ -652,8 +652,8 @@ export default function ScannerPage() {
       const { data: existingRows } = await supabase
         .from('profumi')
         .select('id, brand, nome, concentrazione, url_foto_vetrina')
-        .ilike('brand', cleanBrand)
-        .ilike('nome', cleanNome)
+        .ilike('brand', cleanBrand.replace(/[%_\\]/g, '\\$&'))
+        .ilike('nome', cleanNome.replace(/[%_\\]/g, '\\$&'))
         .limit(10);
 
       const concKey=(v:any)=>normPair(String(v||'')).replace(/eau de /g,'').replace(/extrait de /g,'extrait ');

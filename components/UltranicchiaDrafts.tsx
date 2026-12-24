@@ -33,6 +33,7 @@ interface Draft {
   immagine_url: string | null;
   stato: string;
   motivo_review: string[] | null;
+  fonte_dettagli?: any[] | null;
 }
 
 type PyramidStatus = {
@@ -169,8 +170,8 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
       await supabase
         .from('ultranicchia_import')
         .update({ immagine_url: publicUrl })
-        .ilike('brand', draft.brand_canonico)
-        .ilike('nome', draft.nome);
+        .ilike('brand', draft.brand_canonico.replace(/[%_\\]/g, '\\$&'))
+        .ilike('nome', draft.nome.replace(/[%_\\]/g, '\\$&'));
 
       setDrafts((prev) =>
         prev.map((d) => (d.id === draft.id ? { ...d, immagine_url: publicUrl } : d))
@@ -357,9 +358,16 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                         {draft.note_fondo}
                       </p>
                     )}
+                    {(draft.motivo_review?.length || draft.fonte_dettagli?.length) ? (
+                      <p className="text-[11px] text-amber-200/90">
+                        {draft.stato}{draft.motivo_review?.length ? ` · ${draft.motivo_review.join(', ')}` : ''}
+                        {draft.fonte_dettagli?.[0]?.url ? ` · fonte: ${draft.fonte_dettagli[0].url}` : ' · fonte non dichiarata'}
+                        {draft.fonte_dettagli?.some((d:any)=>d.promuovibile===false) ? ' · non promuovibile' : ''}
+                      </p>
+                    ) : null}
                     {status.tone === 'empty' && (
                       <p className="text-[#B8A9C9]/60">
-                        Nessuna nota rilevata: usa Riprova oppure approva e completa dallo Scanner.
+                        Nessuna nota rilevata: usa Riprova. Approvazione bloccata finche' piramide completa e fonte verificata.
                       </p>
                     )}
                   </div>
@@ -411,7 +419,8 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                 <button
                   type="button"
                   onClick={() => handleApprove(draft.id)}
-                  disabled={isBusy}
+                  disabled={isBusy || status.tone !== 'complete' || draft.fonte_dettagli?.some((d:any)=>d.promuovibile===false)}
+                  title={status.tone !== 'complete' ? 'Approvazione bloccata: piramide non completa' : 'Approva'}
                   style={{ backgroundColor: aura.primary }}
                   className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-full px-5 py-2 text-xs font-bold text-[#08060C] transition hover:opacity-90 disabled:opacity-50"
                 >

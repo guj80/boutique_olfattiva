@@ -101,7 +101,7 @@ IDENTIFICAZIONE E CONCENTRAZIONI
 
 DATI
 - Note: in italiano, ingredienti singoli separati da virgola, senza "note di" e senza ripetizioni.
-- PIRAMIDE LINEARE: se la fonte elenca le note in un unico elenco senza dividerle in Testa, Cuore e Fondo, NON lasciare vuoti i campi: prendi esattamente quelle note (senza inventarne altre) e distribuiscile nei 3 strati per volatilità (agrumi/frutti/freschi/alcolici in note_testa; fiori/miele/tabacco/spezie calde in note_cuore; legni/oud/muschi/resine/cuoio/vaniglia in note_fondo), senza ripetere la stessa nota in due strati.
+- PIRAMIDE LINEARE: se la fonte elenca le note in un unico elenco senza dividerle in Testa, Cuore e Fondo, NON distribuirle mai per volatilita': metti l'elenco esatto in "note_lineari" e lascia note_testa/cuore/fondo vuote. Livello non dichiarato = livello sconosciuto.
 - "famiglia_olfattiva": UNA parola tra Agrumata, Aromatica, Marina, Floreale, Fruttata, Verde, Speziata, Legnosa, Ambrata, Gourmand, Cuoiata, Muschiata SOLO se la famiglia o gli accordi sono scritti nelle fonti; altrimenti "".
 - "prezzo_stimato_euro": lascia SEMPRE "" a meno che il prezzo esatto in euro non sia scritto esplicitamente nel tag <pagina>.
 - "formato_ml": SOLO se il formato in ml di QUESTO prodotto e' scritto esplicitamente nelle fonti; mai il formato standard presunto della Maison. Altrimenti null.
@@ -126,6 +126,7 @@ Solo un oggetto JSON valido, senza testo attorno, con esattamente queste chiavi:
   "note_testa": "",
   "note_cuore": "",
   "note_fondo": "",
+  "note_lineari": "",
   "descrizione_ai": "",
   "prezzo_stimato_euro": "",
   "formato_ml": null,
@@ -201,32 +202,18 @@ function normalizeFamilyServer(raw?: string | null): string | null {
   if (!s) return null;
   if (s.includes('marin') || s.includes('acquat') || s.includes('ozon') || s.includes('aquat'))
     return 'Marina';
-  if (s.includes('gourmand') || s.includes('vanigl') || s.includes('dolce') || s.includes('sweet'))
+  if (s.includes('gourmand'))
     return 'Gourmand';
-  if (s.includes('cuoi') || s.includes('leather') || s.includes('tabacc')) return 'Cuoiata';
-  if (
-    s.includes('musch') ||
-    s.includes('pulit') ||
-    s.includes('talc') ||
-    s.includes('powdery') ||
-    s.includes('musk')
-  )
-    return 'Muschiata';
+  if (s.includes('cuoi') || s.includes('leather') || s.includes('leathery')) return 'Cuoiata';
+  if (s.includes('muschiat') || s.includes('musky') || s.includes('musk')) return 'Muschiata';
   if (s.includes('speziat') || s.includes('spicy')) return 'Speziata';
   if (s.includes('verd') || s.includes('green')) return 'Verde';
   if (s.includes('fruttat') || s.includes('fruity')) return 'Fruttata';
   if (s.includes('agrum') || s.includes('esperid') || s.includes('citrus')) return 'Agrumata';
-  if (
-    s.includes('ambrat') ||
-    s.includes('oriental') ||
-    s.includes('incens') ||
-    s.includes('resin') ||
-    s.includes('amber')
-  )
-    return 'Ambrata';
+  if (s.includes('ambrat') || s.includes('amber')) return 'Ambrata';
   if (s.includes('floreal') || s.includes('fiorit') || s.includes('floral')) return 'Floreale';
   if (s.includes('aromatic') || s.includes('fouger') || s.includes('fougèr')) return 'Aromatica';
-  if (s.includes('legnos') || s.includes('woody') || s.includes('oud') || s.includes('bois'))
+  if (s.includes('legnos') || s.includes('woody'))
     return 'Legnosa';
   return null;
 }
@@ -896,10 +883,13 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
       );
     }
 
-    const normTesta = cleanNotes(parsed.note_testa) || cleanNotes(dbRecord && dbRecord.top_notes);
+    const sourceFold = foldPerfumeText(`${pageText} ${dbRecord ? `${dbRecord.top_notes||''} ${dbRecord.middle_notes||''} ${dbRecord.base_notes||''}` : ''}`);
+    const verifiedNotes = (v: unknown) => cleanNotes(v).split(',').map((n)=>n.trim()).filter((n)=>n && sourceFold.includes(foldPerfumeText(n))).join(', ');
+    const normLineari = verifiedNotes(parsed.note_lineari);
+    const normTesta = verifiedNotes(parsed.note_testa) || cleanNotes(dbRecord && dbRecord.top_notes);
     const normCuore =
-      cleanNotes(parsed.note_cuore) || cleanNotes(dbRecord && dbRecord.middle_notes);
-    const normFondo = cleanNotes(parsed.note_fondo) || cleanNotes(dbRecord && dbRecord.base_notes);
+      verifiedNotes(parsed.note_cuore) || cleanNotes(dbRecord && dbRecord.middle_notes);
+    const normFondo = verifiedNotes(parsed.note_fondo) || cleanNotes(dbRecord && dbRecord.base_notes);
 
     const prezzo =
       mode === 'url' && pageText
@@ -927,11 +917,9 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
         : 'media';
 
     const parsedConc = canonicalConcentration(parsed.concentrazione);
-    const concTerm = foldPerfumeText(parsedConc).split(' ')[0];
     const concInSource =
       Boolean(parsedConc) &&
-      concTerm.length >= 4 &&
-      foldPerfumeText(sourceText).includes(concTerm);
+      foldPerfumeText(sourceText).includes(foldPerfumeText(parsedConc));
     const finalConc =
       canonicalConcentration(dbRecord && dbRecord.concentration) ||
       (concInSource ? parsedConc : '') ||
@@ -966,7 +954,9 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
       note_testa: normTesta,
       note_cuore: normCuore,
       note_fondo: normFondo,
-      note_olfattive: [normTesta, normCuore, normFondo].filter(Boolean).join(', '),
+      note_lineari: normLineari || null,
+      piramide_dichiarata: Boolean(normTesta && normCuore && normFondo),
+      note_olfattive: [normTesta, normCuore, normFondo, normLineari].filter(Boolean).join(', '),
       descrizione_ai: '',
       prezzo_stimato_euro: prezzo.text,
       formato_ml: formato,

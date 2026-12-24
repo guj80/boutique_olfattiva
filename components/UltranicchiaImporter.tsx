@@ -125,7 +125,7 @@ export default function UltranicchiaImporter({
       });
 
       const saveData = await parseJsonSafe(saveRes);
-      if (!saveRes.ok) throw new Error(saveData?.error || 'Errore durante il salvataggio.');
+      if (!saveRes.ok) throw new Error(saveData?.error || (Array.isArray(saveData?.skipped) && saveData.skipped.length ? `Nessuna scheda salvata: ${saveData.skipped.map((s:any)=>`${s.nome}: ${s.motivo}`).join('; ')}` : 'Errore durante il salvataggio.'));
 
       const records: SavedRecord[] = Array.isArray(saveData.records)
         ? saveData.records.filter((r: any) => r && typeof r.id === 'string')
@@ -204,7 +204,7 @@ export default function UltranicchiaImporter({
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
       const skippedNote =
-        saveData.skipped > 0 ? ` · ${saveData.skipped} già presenti saltati` : '';
+        Array.isArray(saveData.skipped) && saveData.skipped.length ? ` · ${saveData.skipped.length} saltati (${saveData.skipped.map((s:any)=>s.motivo).join('; ')})` : '';
       const failedNote = failed > 0 ? ` · ${failed} da completare nelle Bozze` : '';
 
       if (stopRequestedRef.current) {

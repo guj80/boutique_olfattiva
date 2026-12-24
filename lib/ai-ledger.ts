@@ -90,7 +90,8 @@ export async function checkAiBudget(
         if (monthCap !== null && sum(month.data || []) >= monthCap)
           return { ok: false, reason: 'Tetto costo mensile raggiunto.', ...base };
       }
-    } catch {}
+    } catch { return { ok: false, reason: 'Registro chiamate non disponibile: tetto non verificabile, chiamata bloccata.', scanCalls, dayCalls, globalDayCalls, ledger }; }
+    if (ledger !== 'ai_calls') return { ok: false, reason: 'Registro chiamate non disponibile: tetto non verificabile, chiamata bloccata.', scanCalls, dayCalls, globalDayCalls, ledger };
   }
 
   const pendingScan = pending.filter((p) => p.userId === userId && p.scanId === scanId).length;

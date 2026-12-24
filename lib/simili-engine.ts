@@ -5,6 +5,7 @@
 import cooc from '@/public/data/note-cooccurrence.json';
 import { formatPerfumeNote } from '@/lib/dictionary'; import { isEligibleForSuggestion } from '@/lib/catalogo-qualita';
 import { isQuarantined } from '@/lib/provenienza.mjs';
+import { dataQualityFlags } from '@/lib/trittico-exatto.mjs';
 
 export type SimiliMode = 'vicino' | 'sorprendimi';
 
@@ -331,6 +332,7 @@ function buildReason(seeds: Profile[], c: Profile, mode: SimiliMode): string {
   if (sharedBase.length) parts.push(`stesso fondo: ${italian(sharedBase, 3)}`);
   if (sharedAcc.length) parts.push(`accordi in comune: ${italian(sharedAcc, 3)}`);
   let text = parts.join(' · ');
+  if (!text) return ''; // nessuna evidenza condivisa esatta: niente risultato
   if (novel.length) {
     const diff = `${mode === 'sorprendimi' ? 'ma con' : 'in più'}: ${italian(novel, 3)}`;
     text = text ? `${text} — ${diff}` : diff;
@@ -356,6 +358,7 @@ export function rankSimilar(
   for (const row of pool) {
     if (!row.brand || !row.name) continue;
     if (isQuarantined(row)) continue; // quarantena: mai suggerita
+    if (dataQualityFlags(row).some((f: string) => ['note_eccessive_possibile_scraping','nota_ripetuta_tre_livelli'].includes(f))) continue;
     if ((row.rating_count ?? 0) < minRatings) continue;
     const key = pairKey(row.brand, row.name);
     if (seedKeys.has(key)) continue;

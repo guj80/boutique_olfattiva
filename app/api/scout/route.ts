@@ -126,8 +126,8 @@ export async function POST(req: Request) {
     const rawExclude = Array.isArray(body.excludeNotes) ? body.excludeNotes : [];
     if (rawInclude.length > 10 || rawExclude.length > 10 || [...rawInclude, ...rawExclude].some((x: any) => typeof x !== 'string' || x.length > 80)) return NextResponse.json({ error: 'Note includi/escludi non valide: massimo 10, testo breve.' }, { status: 400 });
     const includeNotes: string[] = rawInclude; const excludeNotes: string[] = rawExclude;
-    const ownedKeys = new Set<string>(Array.isArray(body.ownedKeys) ? body.ownedKeys : []);
-    const excludedKeys = new Set<string>([...(Array.isArray(body.excludedKeys) ? body.excludedKeys : []), ...(Array.isArray(body.excludeKeys) ? body.excludeKeys : [])]);
+    const ownedKeys = new Set<string>((Array.isArray(body.ownedKeys) ? body.ownedKeys : []).filter((x:any)=>typeof x==='string'&&x.length<=200).slice(0,2000));
+    const excludedKeys = new Set<string>([...(Array.isArray(body.excludedKeys) ? body.excludedKeys : []), ...(Array.isArray(body.excludeKeys) ? body.excludeKeys : [])].filter((x:any)=>typeof x==='string'&&x.length<=200).slice(0,2000));
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -161,10 +161,14 @@ export async function POST(req: Request) {
         valid.push(...selectExactCandidates(batch.map((r: any) => ({ ...r, name: r.nome, accordi: r.famiglia_tags })), { family: resolvedFamily ?? undefined, includeGroups, excludeGroups, ownedKeys, excludedKeys, pairKey: makeScoutPairKey }));
         if (batch.length < pageSize) break;
       }
-      const proposals: ScoutProposal[] = shuffle(valid).slice(0, 3).map((r: any) => ({
+      const severeUltra = new Set(['note_eccessive_possibile_scraping','nota_ripetuta_tre_livelli']);
+      const ultraPool = valid.filter((r:any)=>r.dati_completi !== false && !dataQualityFlags(r).some((f:string)=>severeUltra.has(f)));
+      const ultraPicked = resolvedFamily ? expertShortlist(ultraPool, resolvedFamily, 3) : shuffle(ultraPool).slice(0,3);
+      const proposals: ScoutProposal[] = ultraPicked.map((r: any) => ({
         brand: r.brand, nome: r.nome, concentrazione: r.concentrazione || null,
         famiglia_olfattiva: resolvedFamily ?? assessCompleteExact(r).families[0] ?? null,
         naso: r.naso || null, note_testa: r.note_testa || null, note_cuore: r.note_cuore || null, note_fondo: r.note_fondo || null,
+        accordi: r.famiglia_tags || null, dominanza: resolvedFamily ? familyDominance(r, resolvedFamily).tier : null, evidenza_famiglia: resolvedFamily ? familyDominance(r, resolvedFamily).evidence : null, qualita_dati: dataQualityFlags(r),
         categoria: 'Ultra-Nicchia' as ScoutCategory, fonte: 'ultranicchia' as const,
         anno: null,
         provenienza: schedaProvenance(r, { officialHost: officialHostForBrand(r.brand) }),
@@ -279,8 +283,9 @@ export async function POST(req: Request) {
       // Ripiego dichiarato, mai silenzioso sui criteri: solo schede gia'
       // eleggibili esatte, fuori quarantena e senza bandiere gravi.
       const severe = new Set(['note_eccessive_possibile_scraping', 'nota_ripetuta_tre_livelli']);
-      const fillers = shuffle(candidates.filter((row: any) => !isQuarantined(row)
-        && !dataQualityFlags(row).some((flag: string) => severe.has(flag))));
+      const fillers = candidates.filter((row: any) => !isQuarantined(row)
+        && !dataQualityFlags(row).some((flag: string) => severe.has(flag)))
+        .sort((a:any,b:any)=> resolvedFamily ? (familyDominance(b,resolvedFamily).score||0)-(familyDominance(a,resolvedFamily).score||0) : 0);
       for (const row of fillers) {
         if (picked.length >= 3) break;
         const pair = makeScoutPairKey(row.brand, row.name);
@@ -300,6 +305,7 @@ export async function POST(req: Request) {
         nome: row.name,
         concentrazione: row.concentration || null,
         famiglia_olfattiva: fam,
+        accordi: row.main_accords || null,
         naso: row.perfumers || null,
         note_testa: testa,
         note_cuore: cuore,

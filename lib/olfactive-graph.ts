@@ -52,6 +52,8 @@ function splitRawNotes(raw?: string | null): string[] {
 
 export function inferNoteFamily(noteLabel: string, fallbackFamily: string): string {
   const n = noteLabel.toLowerCase();
+  if (/(legno di cedro|cedarwood|cedro dell|cedro bianc)/.test(n)) return 'Legnosa';
+  if (/(lavanda|lavender|salvia|rosmarino)/.test(n)) return 'Aromatica';
 
   if (/(bergamotto|limone|mandarino|arancia|pompelmo|cedro|lime|yuzu|neroli|petitgrain|verbena|agrume)/.test(n)) {
     return 'Agrumata';
@@ -74,7 +76,7 @@ export function inferNoteFamily(noteLabel: string, fallbackFamily: string): stri
   if (/(cuoio|pelle|scamosciato|catrame|tabacco|fumo|cenere|zibetto|castoreo|animale)/.test(n)) {
     return 'Cuoiata';
   }
-  if (/(muschio|ambroxan|iso e|cashmeran|ambra grigia|aldeidi)/.test(n)) {
+  if (/^(muschio|muschio bianco|white musk|musk)$/.test(n.trim())) {
     return 'Muschiata';
   }
   if (/(sale|marino|alga|acqua|ozono|pioggia|brezza)/.test(n)) {
@@ -87,7 +89,7 @@ export function inferNoteFamily(noteLabel: string, fallbackFamily: string): stri
     return 'Fruttata';
   }
 
-  return fallbackFamily || 'Legnosa';
+  return fallbackFamily || '';
 }
 
 export const FAMILY_ORDER = [

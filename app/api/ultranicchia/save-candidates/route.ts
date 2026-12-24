@@ -138,7 +138,7 @@ export async function POST(req: Request) {
       // fonte_dettagli lo costruisce il server: quello del client non entra
       // (provenance/classe/perfumes_id non sono autodichiarabili).
       const dettagli = [{
-        url: fonteUrl, tipo: 'fonte_ufficiale_da_revisionare', rilevata_il: ora, classe,
+        url: fonteUrl, tipo: 'fonte_dichiarata_non_verificata_contenuto', rilevata_il: ora, classe,
         perfumes_id: perfumesId, host_ufficiale_verificato_server: gate.host_ufficiale_verificato_server,
         fonte_tipo: gate.fonte.tipo, redirect_non_verificato: gate.redirect_non_verificato,
         promuovibile: false, provenance,
@@ -153,8 +153,8 @@ export async function POST(req: Request) {
       });
     }
     if (!rows.length) return NextResponse.json({ stagingId: null, salvati: 0, skipped }, { status: 422 });
-    const { error } = await supabaseAdmin.from('profumi_staging').insert(rows);
+    const { data: inserted, error } = await supabaseAdmin.from('profumi_staging').insert(rows).select('id,nome');
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-    return NextResponse.json({ stagingId, salvati: rows.length, skipped });
+    return NextResponse.json({ stagingId, salvati: rows.length, skipped, records: inserted || [] });
   } catch (e: any) { return NextResponse.json({ error: e?.message || 'Errore interno' }, { status: 500 }); }
 }

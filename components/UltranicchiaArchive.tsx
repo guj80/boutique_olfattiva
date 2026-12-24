@@ -266,8 +266,8 @@ export default function UltranicchiaArchive({
     await supabase
       .from('profumi')
       .update({ url_foto_vetrina: publicUrl })
-      .ilike('brand', row.brand)
-      .ilike('nome', row.nome)
+      .ilike('brand', String(row.brand).replace(/[%_\\]/g, '\\$&'))
+      .ilike('nome', String(row.nome).replace(/[%_\\]/g, '\\$&'))
       .is('url_foto_vetrina', null);
 
     setRows((prev) =>
@@ -300,8 +300,8 @@ export default function UltranicchiaArchive({
       await supabase
         .from('profumi')
         .update({ url_foto_vetrina: publicUrl })
-        .ilike('brand', row.brand)
-        .ilike('nome', row.nome);
+        .ilike('brand', String(row.brand).replace(/[%_\\]/g, '\\$&'))
+        .ilike('nome', String(row.nome).replace(/[%_\\]/g, '\\$&'));
 
       setRows((prev) =>
         prev.map((item) =>

@@ -84,7 +84,7 @@ function buildLocalScentDNA(axes: Record<string, number>, topNotes: string[]): S
   if (primaryPct > 0 && secondary && secondaryPct >= 15) {
     descrizione = `Prevalenza dell’asse ${AXIS_LABELS[primary].toLowerCase()} (${primaryPct}%) con supporto ${AXIS_LABELS[secondary].toLowerCase()} (${secondaryPct}%).`;
     if (topNotes.length > 0) {
-      descrizione += ` Materie prime più ricorrenti nelle piramidi: ${topNotes.slice(0, 4).join(', ')}.`;
+      descrizione += ` Note ricorrenti dichiarate dal calcolo locale: ${topNotes.slice(0, 4).join(', ')}.`;
     }
   }
 
@@ -146,8 +146,9 @@ export async function POST(req: Request) {
       }
     }
   }
-  if (Object.keys(axes).length === 0) {
-    return NextResponse.json({ error: 'Dati del profilo olfattivo incompleti o non validi.' }, { status: 400 });
+  const axisSum = Object.values(axes).reduce((a,b)=>a+b,0);
+  if (Object.keys(axes).length !== AXIS_KEYS.length || axisSum < 90 || axisSum > 110 || Math.max(...Object.values(axes)) < 15) {
+    return NextResponse.json({ error: 'Dati del profilo olfattivo incompleti o non validi: servono tutti gli assi, somma circa 100.' }, { status: 400 });
   }
 
   const topNotes = cleanTokens(body.topNotes);

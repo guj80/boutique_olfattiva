@@ -86,7 +86,7 @@ export async function POST(req: Request) {
       const res = await supabase
         .from('perfumes')
         .select('name, concentration')
-        .ilike('brand', `%${rawInput}%`)
+        .ilike('brand', `%${rawInput.replace(/[%_\\]/g, '\\$&')}%`)
         .limit(80);
       const candidates = (res.data || [])
         .filter((r: any) => typeof r?.name === 'string' && r.name.trim().length > 1)
