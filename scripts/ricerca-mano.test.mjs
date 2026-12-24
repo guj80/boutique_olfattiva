@@ -127,10 +127,10 @@ test('fuori DB brand+nome: casa ufficiale prima, riferimento dichiarato ultimo',
     wr('https://www.luckyscent.com/product/angel-dust-fugazzi'),
   ], 'Fugazzi Angel Dust');
   assert.ok(c.length >= 1);
-  const ref = c.find((x) => x.sourceType === 'riferimento-personale');
-  assert.ok(ref); assert.equal(ref.brand, 'Fugazzi'); assert.equal(ref.nome, 'Angel Dust');
-  assert.match(ref.motivo, /riferimento personale dichiarato/);
-  assert.match(ref.differenze.join(' '), /needs_review/);
+  // Rivenditore esatto prima; stessa identita' dal riferimento deduplicata.
+  assert.equal(c[0].brand, 'Fugazzi'); assert.equal(c[0].nome, 'Angel Dust');
+  assert.equal(c[0].sourceType, 'rivenditore');
+  assert.equal(c.filter((x) => x.brand === 'Fugazzi' && x.nome === 'Angel Dust').length, 1);
 });
 
 test('fuori DB solo nome: omonimi distinti per maison', () => {
@@ -266,4 +266,24 @@ test('adiacente extract nome/link: resolver trova accento, typo ancora, nome com
   assert.equal((await resolveCatalogPerfume(sb, 'Rose')).primary?.brand, 'Maison Vera');
   assert.equal((await resolveCatalogPerfume(sb, 'Theodoros Kalotinis Gardenia')).primary?.name, 'Gardénia');
   assert.equal((await resolveCatalogPerfume(sb, 'Dior Sauvge', 'Eau de Toilette')).primary?.name, 'Sauvage');
+});
+
+test('regressione produzione 24 dic: slug rivenditore maison-nome, ufficiale prima, varianti distinte', () => {
+  const c = webToCandidates([
+    wr('https://50-ml.com/products/fugazzi-angel-dust-eau-de-parfum'),
+    wr('https://50-ml.com/products/fugazzi-angel-dust-vanilla-haze-eau-de-parfum'),
+    wr('https://fugazzifragrances.com/products/angel-dust-extrait-de-parfum'),
+    wr('https://fugazzifragrances.com/products/angel-dust-eau-de-parfum'),
+  ], 'Fugazzi Angel Dust');
+  // Mai brand "Dust" / nome "Fugazzi Angel".
+  assert.ok(c.every((x) => x.brand === 'Fugazzi'), JSON.stringify(c));
+  // Ufficiale EDP primo, identita' esatta.
+  assert.equal(c[0].sourceType, 'casa');
+  assert.equal(c[0].nome, 'Angel Dust');
+  assert.equal(c[0].concentrazione, 'Eau de Parfum');
+  // Extrait distinto, Vanilla Haze variante distinta sotto le esatte.
+  const extrait = c.find((x) => x.concentrazione === 'Extrait de Parfum');
+  assert.ok(extrait && extrait.nome === 'Angel Dust');
+  const vanilla = c.find((x) => /Vanilla Haze/.test(x.nome));
+  if (vanilla) assert.ok(c.indexOf(vanilla) > c.indexOf(extrait));
 });

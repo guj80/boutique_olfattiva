@@ -16,7 +16,7 @@ const OFFICIAL: Record<string,string> = {
   'penhaligons.com':"Penhaligon's",'acquadiparma.com':'Acqua di Parma',
   'tomfordbeauty.com':'Tom Ford','guerlain.com':'Guerlain','dior.com':'Dior',
   'chanel.com':'Chanel','hermes.com':'Hermes','maisoncrivelli.com':'Maison Crivelli',
-  'marcoccia.com':'Marcoccia','streetorigins.com':'Street Origins',
+  'marcoccia.com':'Marcoccia','streetorigins.com':'Street Origins','fugazzifragrances.com':'Fugazzi',
 };
 // Match host esatto o sottodominio vero, mai sottostringa:
 // sephora.evil.com non e' un rivenditore, fragrantica.evil.com non passa.
