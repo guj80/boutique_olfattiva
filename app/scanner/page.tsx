@@ -48,7 +48,10 @@ type RecentScannerItem = {
 // solo dopo la conferma umana di uno di questi. Mai auto-add.
 type PhotoCandidate = {
   id: string;
-  source: 'ultranicchia' | 'catalogo' | 'collezione';
+  source: 'ultranicchia' | 'catalogo' | 'collezione' | 'web';
+  sourceType?: 'casa' | 'rivenditore' | 'riferimento-personale';
+  url?: string;
+  host?: string;
   brand: string;
   nome: string;
   concentrazione: string | null;
@@ -549,7 +552,19 @@ export default function ScannerPage() {
   async function confirmCandidate(candidate: PhotoCandidate) {
     setConfirmingCandidateId(candidate.id);
     try {
-      await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true});
+      if (candidate.source==='web'&&candidate.url&&(candidate.sourceType==='casa'||candidate.sourceType==='rivenditore')) {
+        // Fuori catalogo da fonte ammessa: scheda dalla pagina, gate esistente.
+        await runExtraction({url:candidate.url,confermaCandidato:true},{keepPhotoCandidates:true});
+      } else if (candidate.source==='web') {
+        // Riferimento personale dichiarato: scheda provvisoria needs_review,
+        // solo identità confermata, nessuna nota copiata o inventata.
+        setDraft({brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:null,famiglia_olfattiva:null,naso:null,note_testa:null,note_cuore:null,note_fondo:null,note_olfattive:null,descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:null,note_mouche:'',note_pelle:''});
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource('provvisoria needs_review · riferimento personale dichiarato');
+        showToast('Scheda provvisoria: identità da riferimento personale, note da fonte ufficiale o a mano.');
+      } else {
+        await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true});
+      }
     } finally { setConfirmingCandidateId(null); }
   }
   function createManualDraft() {
