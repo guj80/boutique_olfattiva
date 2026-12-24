@@ -29,7 +29,7 @@ const OFFICIAL_HOSTS = [
   'profumum.com','mendittorosa.com','masquemilano.com','zoologistperfumes.com',
   'artisanparfumeur.com','penhaligons.com','acquadiparma.com','tomfordbeauty.com',
   'guerlain.com','dior.com','chanel.com','hermes.com','maisoncrivelli.com',
-  'marcoccia.com','streetorigins.com',
+  'marcoccia.com','streetorigins.com','fugazzifragrances.com',
 ];
 
 export function webFallbackDomains(brandHint: string): string[] {
@@ -101,13 +101,32 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
         if (rest.length) {
           brand = titleCase(rest.join(' '));
           nome = titleCase(slugTokens.filter((t) => !rest.includes(t)).join(' ')) || nome;
-        } else if (slugTokens.length > 1 && queryTokens.includes(slugTokens[slugTokens.length - 1])) {
-          // Slug rivenditore "nome-maison": ultima parola maison se nella query.
-          brand = titleCase(slugTokens[slugTokens.length - 1]);
-          nome = titleCase(slugTokens.slice(0, -1).join(' '));
-        } else if (slugTokens.length > 1 && queryTokens.includes(slugTokens[0])) {
+        } else if (slugTokens.length > 1 && slugTokens[0] === queryTokens[0]) {
+          // Slug rivenditore "maison-nome" (es. fugazzi-angel-dust): la
+          // maison e' il prefisso della query, MAI l'ultima parola del nome
+          // (bug 24 dic: brand "Dust", nome "Fugazzi Angel").
+          // Maison = prima parola, salvo titolo rivenditore con separatore
+          // esplicito "Maison - Nome" / "Nome | Maison" che dichiara il
+          // confine (maison multi-parola senza inventare).
           brand = titleCase(slugTokens[0]);
           nome = titleCase(slugTokens.slice(1).join(' '));
+          const titleParts = (r.title || '').split(/\s*[|\u2013\u2014]\s*|\s+-\s+/).map((x) => extractSearchTokens(x)).filter((x) => x.length);
+          for (const part of titleParts) {
+            const rest = slugTokens.slice(part.length);
+            if (part.length > 1 && rest.length >= 1
+              && part.join(' ') === slugTokens.slice(0, part.length).join(' ')
+              && part.every((t) => queryTokens.includes(t))) {
+              brand = titleCase(part.join(' '));
+              nome = titleCase(rest.join(' '));
+              break;
+            }
+          }
+        } else if (slugTokens.length > 1 && slugTokens[slugTokens.length - 1] === queryTokens[0]) {
+          // Slug rivenditore "nome-maison" (es. angel-dust-fugazzi): maison
+          // in coda solo se e' la prima parola della query (brand+nome),
+          // non una parola qualsiasi del nome.
+          brand = titleCase(slugTokens[slugTokens.length - 1]);
+          nome = titleCase(slugTokens.slice(0, -1).join(' '));
         }
       }
     } else if (reference) {
@@ -125,7 +144,16 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     if (seen.has(key)) continue;
     seen.add(key);
     const base = sourceType === 'casa' ? 82 : sourceType === 'rivenditore' ? 74 : 62;
-    const score = base - cov.fuzzy * 4;
+    // Identita' esatta (token brand+nome == query) sopra le varianti con
+    // parole extra nel nome (es. Angel Dust Vanilla Haze distinta, sotto).
+    const extraTokens = candTokens.filter((t) => !queryTokens.includes(t)).length;
+    const exactIdentity = extraTokens === 0 && cov.covered === queryTokens.length;
+    const requestedConc = concentrationBucket(extractRequestedConcentrationHint(query) || '');
+    const candConc = concentrationBucket(conc || '');
+    const concScore = requestedConc
+      ? (candConc === requestedConc ? 6 : candConc ? -6 : -3)
+      : (candConc === 'edp' ? 3 : candConc === 'edt' ? 2 : candConc === 'extrait' ? 1 : 0);
+    const score = base - cov.fuzzy * 4 + (exactIdentity ? 10 : 0) - extraTokens * 12 + concScore;
     out.push({
       id: `web-${sourceType}-${foldPerfumeText(brand).replace(/\s/g, '-')}-${foldPerfumeText(nome).replace(/\s/g, '-')}`,
       source: 'web', sourceType, url: r.url, host,
@@ -142,8 +170,16 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       brandDalCatalogo: false, conflittoConcentrazione: false,
     });
   }
-  const rank = (c: WebCandidate) => c.score;
-  return out.sort((a, b) => rank(b) - rank(a) || a.brand.localeCompare(b.brand)).slice(0, 3);
+  const sorted = out.sort((a, b) => b.score - a.score || a.brand.localeCompare(b.brand));
+  const deduped: WebCandidate[] = [];
+  const identitySeen = new Set<string>();
+  for (const c of sorted) {
+    const k = `${foldPerfumeText(c.brand)}::${foldPerfumeText(c.nome)}::${concentrationBucket(c.concentrazione || '')}`;
+    if (identitySeen.has(k)) continue;
+    identitySeen.add(k);
+    deduped.push(c);
+  }
+  return deduped.slice(0, 3);
 }
 
 export interface WebFallbackOutcome {
