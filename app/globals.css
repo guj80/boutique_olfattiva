@@ -19,12 +19,12 @@ body {
 
 /* Semplici animazioni di supporto */
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.3s ease-out forwards;
+  animation: fadeIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Scrollbar personalizzata in sintonia col tema scuro */
@@ -74,29 +74,23 @@ body {
 .pedestal-surface {
   background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f6efe4 68%, #e6d9c6 100%);
   box-shadow:
-    0 14px 34px -12px color-mix(in srgb, var(--aura-1) 22%, transparent),
+    0 14px 34px -16px rgba(0, 0, 0, 0.72),
     inset 0 2px 6px rgba(255, 255, 255, 0.8);
 }
 
-/* Ombra morbida tinta dall'aura */
+/* Superficie definita, ombra neutra: nessun glow aura. */
 .aura-shadow {
-  box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--aura-1) 17%, rgba(20, 13, 28, 0.7));
+  box-shadow: 0 16px 36px -20px rgba(0, 0, 0, 0.78);
 }
 
-/* Skeleton con brillantezza d'aura */
-@keyframes auraShimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+/* Skeleton neutro: solo opacita, nessun alone colorato. */
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
 }
 .aura-skeleton {
-  background: linear-gradient(
-    110deg,
-    #1e1428 25%,
-    color-mix(in srgb, var(--aura-1) 24%, #281b35) 50%,
-    #1e1428 75%
-  );
-  background-size: 200% 100%;
-  animation: auraShimmer 2.2s infinite linear;
+  background: #1e1428;
+  animation: skeletonPulse 1.6s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .aura-skeleton { animation: none; background: #1e1428; }
@@ -128,9 +122,33 @@ body {
   margin: 16px 0;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--aura-1) 40%, #161024);
+  background: #3a3048;
   border-radius: 10px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: var(--aura-1);
+  background: #554866;
+}
+
+/* Feedback al tatto visibile ma discreto: 120 ms, transform/opacity. */
+.touch-feedback {
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+  will-change: transform, opacity;
+}
+.touch-feedback:active {
+  transform: scale(0.96);
+  opacity: 0.84;
+}
+@media (prefers-reduced-motion: reduce) {
+  .touch-feedback {
+    transition: opacity 120ms ease;
+  }
+  .touch-feedback:active {
+    transform: none;
+    opacity: 0.9;
+  }
 }

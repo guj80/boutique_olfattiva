@@ -104,7 +104,7 @@ function BottomDockInner() {
                     href={item.href}
                     aria-label={item.label}
                     aria-current={isActive ? 'page' : undefined}
-                    className="group relative flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-white/5 motion-reduce:transition-none"
+                    className="touch-feedback group relative flex h-12 w-12 items-center justify-center rounded-full transition-colors hover:bg-white/5"
                   >
                     {isActive && (
                       <motion.span
@@ -116,8 +116,9 @@ function BottomDockInner() {
                       />
                     )}
                     <motion.span
+                      animate={{ scale: isActive && !prefersReducedMotion ? 1.08 : 1 }}
                       className="relative z-10 flex items-center justify-center"
-                      whileTap={prefersReducedMotion ? undefined : { scale: 0.88 }}
+                      whileTap={prefersReducedMotion ? { opacity: 0.9 } : { scale: 0.88, opacity: 0.82 }}
                       transition={springSnappy}
                     >
                       <Icon

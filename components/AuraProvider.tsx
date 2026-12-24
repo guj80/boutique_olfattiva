@@ -237,7 +237,7 @@ export function AuraProvider({ children }: { children: React.ReactNode }) {
             '--aura-2': aura.secondary,
           } as React.CSSProperties
         }
-        className="min-h-[100dvh] w-full bg-[#08060C] text-[#F6EFE4] transition-colors duration-700"
+        className="min-h-[100dvh] w-full bg-[#140D1C] text-[#F6EFE4]"
       >
         {authChecked || pathname.startsWith('/login') || pathname.startsWith('/signup') ? children : null}
       </div>
