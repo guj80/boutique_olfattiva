@@ -90,3 +90,44 @@ Solo codice, nessun DB/env/flag: revert del merge o rollback Vercel al
 deployment precedente READY; verifica login, scheda, Trittico. Staging
 `needs_review` eventualmente creati restano quarantena, nessuna
 promozione da annullare.
+
+## Audit eccellenza 24 dic 2026 (notte) — correzioni aggiuntive
+Luca nessun ruolo, nessuna invenzione, nessuna scrittura DB/produzione.
+Difetti trovati tracciando i negativi e corretti con test dedicati:
+1. **Provenienza**: `note_testa:''`/`'unknown'` bloccavano il fallback su
+   `top_notes` (livello presente dichiarato assente, e placeholder contati
+   come livello); piramide parziale risultava `promuovibile`. Ora vuoto e
+   placeholder non contano e non bloccano; parziale non promuovibile come
+   completa.
+2. **Quarantena**: variante maison ("Guerlain Paris") aggirava il match
+   esatto; simili (`simili-engine`, `similarHonest`) non escludevano le
+   schede in quarantena come seme o risultato. Ora match brand a token
+   interi (omonimo altra maison libero) e quarantena esclusa anche dai
+   suggerimenti simili.
+3. **Trittico dominante**: accordo famiglia sepolto declassava una nota
+   dominante dichiarata (Ambrata/Muschiata); nota ripetuta in due livelli
+   ma sepolta ovunque era "dominante"; punteggio posizione combinava il
+   meglio di due hit diversi; stessa scheda poteva entrare due volte se i
+   gruppi si sovrapponevano (e senza combinazione valida il selettore
+   crashava). Ora migliore evidenza accordo/nota dichiarata entrambe,
+   dominante da nota richiede hit non sepolto, hit coerente, dedupe
+   brand+nome, categoria mancante dichiarata senza crash; spareggio
+   dominanza nel contrasto ridotto a tie-break vero.
+4. **Import gate**: `officialHost` dichiarato poteva essere suffisso
+   pubblico/hosting/IP (`co.uk`, `github.io`, `127.0.0.1`) facendo passare
+   qualsiasi sottodominio; A con stessa nota su tre livelli e trascrizione
+   livelli+lineari insieme entravano in staging; `buildStagingPayload` non
+   dedupava `perfumes_id` e distingueva EDP da "Eau de Parfum";
+   `save-candidates` leggeva i duplicati senza paginazione (troncamento
+   PostgREST 1000 righe = duplicato "assente", fail-open) e non verificava
+   la concentrazione del `perfumes_id`. Tutti chiusi, stesso gate note dei
+   lotti (`validateCandidateNotes`).
+5. **Lotti note gate**: gate esatto posizione/lotto/blocchi quota/stato/
+   identita' A, C/D e B ambigui mai staging, data obbligatoria (lavoro
+   gia' in working tree, verificato e incluso); in piu' A con meno di 3
+   note uniche respinta e export SQL senza riga intera staging (colonne
+   esplicite, niente user_id nell'export). Lotti 2-10 restano fermi al
+   gate read-only: nessuna classificazione senza export vero.
+Test: `npm test` 38/38. Limiti invariati: telefono vero e anteprima
+Vercel da verificare sulla PR; redirect import dichiarato non verificato;
+lotti fermi al gate read-only.

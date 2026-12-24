@@ -155,14 +155,12 @@ test('trittico contrasto: a parita di dominanza vince la combinazione diversa, m
 function campioneSintetico() {
   const rows = [];
   let posizione = 0;
-  const push = (quota, brand, name, id) => { posizione += 1; rows.push({ posizione, lotto: Math.floor((posizione - 1) / 20) + 1, quota, perfumes_id: id, brand, name }); };
+  const push = (quota, brand, name, id) => { posizione += 1; rows.push({ posizione, lotto: Math.floor((posizione - 1) / 20) + 1, quota, stato_note: ['accordi','assente','completa','parziale'].includes(quota) ? quota : 'completa', perfumes_id: id, brand, name }); };
   push('accordi', 'Givenchy', 'Pour Homme Blue Label', 9198);
   push('accordi', 'Rance', 'Le Vainqueur', 26234);
   for (const label of LOTTO1_D) {
     const parts = label.split(' ');
     push('accordi', parts.slice(0, -1).join(' ') || label, parts.at(-1), 10000 + posizione);
-    // label intera ricostruita da brand+nome per il gate: correggi nome
-    rows.at(-1).brand = label; rows.at(-1).name = '';
   }
   let id = 20000;
   const fill = (quota, n) => { for (let i = 0; i < n; i++) push(quota, `Casa ${quota}`, `Scheda ${id}`, id++); };
@@ -193,8 +191,8 @@ test('lotti: classificazione solo da verifica ufficiale, assente resta non verif
   ];
   const { pronti, report } = preparaLotto(righe, {
     1: { classe: 'A', fonte_url: 'https://casa.example/a', official_host: 'casa.example', note_testa: 'Bergamot', note_cuore: 'Iris', note_fondo: 'Musk', rilevata_il: '2026-12-23' },
-    2: { classe: 'B', fonte_url: 'https://www.parfumo.com/x', official_host: 'parfumo.com', note_olfattive: 'Bergamot, Iris' },
-    3: { classe: 'A', fonte_url: 'https://casa.example/c', official_host: 'casa.example', note_testa: 'Bergamot' },
+    2: { classe: 'B', fonte_url: 'https://www.parfumo.com/x', official_host: 'parfumo.com', note_olfattive: 'Bergamot, Iris', rilevata_il: '2026-12-23' },
+    3: { classe: 'A', fonte_url: 'https://casa.example/c', official_host: 'casa.example', note_testa: 'Bergamot', rilevata_il: '2026-12-23' },
   });
   assert.deepEqual(pronti.map((p) => p.perfumes_id), [1]);
   assert.equal(pronti[0].stato, 'needs_review');
@@ -203,4 +201,111 @@ test('lotti: classificazione solo da verifica ufficiale, assente resta non verif
   assert.ok(report.some((r) => r.perfumes_id === 3 && /3 livelli/.test(r.motivo)));
   assert.ok(report.some((r) => r.perfumes_id === 4 && r.stato === 'non_verificata'));
   assert.ok(report.some((r) => r.perfumes_id === 5 && r.stato === 'quarantena'));
+});
+
+test('lotti negativi: gate esatto su posizione/lotto/quota/stato/identita A', () => {
+  const rows = campioneSintetico();
+  const muta = (fn) => { const r = rows.map((x) => ({ ...x })); fn(r); return validaGateCampione(r).ok; };
+  assert.equal(muta((r) => { r[30].quota = 'accordi'; r[30].stato_note = 'accordi'; }), false); // fuori blocco
+  assert.equal(muta((r) => { r[25].lotto = 9; }), false); // lotto incoerente
+  assert.equal(muta((r) => { r[25].posizione = 26; r[26].posizione = 26; }), false); // posizione duplicata
+  assert.equal(muta((r) => { r[40].stato_note = 'completa'; }), false); // stato incoerente quota assente
+  assert.equal(muta((r) => { r[0].name = 'Altro Profumo'; }), false); // id A giusto, nome sbagliato
+  assert.equal(muta((r) => { delete r[40].stato_note; }), false);
+  assert.equal(muta((r) => { r[100].perfumes_id = r[101].perfumes_id; }), false);
+});
+
+test('lotti negativi: C/D e B ambigui mai staging, data obbligatoria', () => {
+  const righe = [1,2,3,4,5,6,7].map((id) => ({ perfumes_id: id, brand: 'Casa', name: `Scheda ${id}` }));
+  const base = { fonte_url: 'https://casa.example/x', official_host: 'casa.example', rilevata_il: '2026-12-23' };
+  const { pronti, report } = preparaLotto(righe, {
+    1: { classe: 'C', rilevata_il: '2026-12-23' }, // C senza fonte ufficiale
+    2: { classe: 'D', rilevata_il: '2026-12-23' }, // D senza pagina: report onesto
+    3: { classe: 'D', fonte_url: 'https://www.parfumo.com/x', official_host: 'parfumo.com', rilevata_il: '2026-12-23' },
+    4: { ...base, classe: 'B', note_testa: 'A', note_cuore: 'B', note_fondo: 'C' }, // B 3 livelli
+    5: { ...base, classe: 'B', note_testa: 'A', note_olfattive: 'A, B' }, // B ambiguo
+    6: { classe: 'A', fonte_url: base.fonte_url, official_host: base.official_host, note_testa: 'A', note_cuore: 'B', note_fondo: 'C' }, // senza data
+    7: { ...base, classe: 'A', brand: 'Altra', note_testa: 'A', note_cuore: 'B', note_fondo: 'C' }, // altra scheda
+  });
+  assert.deepEqual(pronti, []);
+  assert.equal(report.find((r) => r.perfumes_id === 2).stato, 'D');
+  assert.match(report.find((r) => r.perfumes_id === 2).motivo, /nessuna pagina/);
+  for (const id of [1,3,4,5,6,7]) assert.equal(report.find((r) => r.perfumes_id === id).stato, 'respinta', `id ${id}`);
+});
+
+test('eccellenza provenienza: vuoto/placeholder non bloccano fallback, parziale non promuovibile', () => {
+  const p = schedaProvenance({
+    brand: 'Casa', nome: 'X', note_testa: '', top_notes: 'Bergamot',
+    note_cuore: 'unknown', middle_notes: 'Iris', note_fondo: [' ', 'Musk'],
+    fonte_url: '', url: 'https://www.guerlain.com/x',
+  }, { officialHost: 'guerlain.com' });
+  assert.equal(p.piramide_dichiarata, 'completa');
+  assert.equal(p.fonte_tipo, 'ufficiale');
+  const parziale = schedaProvenance({ brand: 'Casa', nome: 'Y', note_testa: 'Bergamot', fonte_url: 'https://www.guerlain.com/y' }, { officialHost: 'guerlain.com' });
+  assert.equal(parziale.promuovibile, false);
+  assert.ok(parziale.motivi_blocco.some((m) => /parziale/.test(m)));
+  const placeholder = schedaProvenance({ brand: 'Casa', nome: 'Z', note_testa: 'unknown', note_cuore: 'none', note_fondo: '-' });
+  assert.equal(placeholder.piramide_dichiarata, 'assente');
+});
+
+test('eccellenza quarantena/gate: variante maison non aggira, suffisso pubblico e IP respinti', () => {
+  assert.equal(isQuarantined({ brand: 'Guerlain Paris', name: 'Sillage' }), true);
+  assert.equal(isQuarantined({ brand: 'Maison Guerlain', name: 'Sillage' }), true);
+  assert.equal(isQuarantined({ brand: 'Guerlaino', name: 'Sillage' }), false);
+  assert.equal(valutaFonteImport({ fonteUrl: 'https://qualcosa.co.uk/x', officialHostClient: 'co.uk' }).ok, false);
+  assert.equal(valutaFonteImport({ fonteUrl: 'https://casa.github.io/x', officialHostClient: 'github.io' }).ok, false);
+  assert.equal(valutaFonteImport({ fonteUrl: 'https://127.0.0.1/x', officialHostClient: '127.0.0.1' }).ok, false);
+  assert.equal(valutaFonteImport({ fonteUrl: 'https://casa.example./x', officialHostClient: 'casa.example.' }).ok, true);
+});
+
+test('eccellenza import: A ripetuta, livelli+lineari, perfumes_id duplicato, EDP= eau de parfum', () => {
+  const out = buildStagingPayload({ brand: 'Casa', officialHost: 'casa.example', now: '2026-12-23T00:00:00Z',
+    existing: [{ brand: 'Casa', nome: 'Gia', concentrazione: 'EDP' }],
+    candidates: [
+      { nome: 'Ripetuta', fonte_url: 'https://casa.example/a', note_testa: 'Musk', note_cuore: 'Musk', note_fondo: 'Musk' },
+      { nome: 'Ambigua', fonte_url: 'https://casa.example/b', note_testa: 'Bergamot', note_olfattive: 'Bergamot, Iris' },
+      { nome: 'Uno', perfumes_id: 7, fonte_url: 'https://casa.example/c', note_testa: 'Bergamot', note_cuore: 'Iris', note_fondo: 'Musk' },
+      { nome: 'Due', perfumes_id: 7, fonte_url: 'https://casa.example/d', note_testa: 'Yuzu', note_cuore: 'Fig', note_fondo: 'Amber' },
+      { nome: 'Gia', concentrazione: 'Eau de Parfum', fonte_url: 'https://casa.example/e', note_testa: 'Bergamot', note_cuore: 'Iris', note_fondo: 'Musk' },
+      { nome: 'Placeholder', fonte_url: 'https://casa.example/f', note_testa: 'unknown', note_cuore: 'none', note_fondo: '-' },
+    ] });
+  assert.deepEqual(out.rows.map((r) => r.nome), ['Uno']);
+  assert.ok(out.skipped.some((s) => /note uniche/.test(s.motivo)));
+  assert.ok(out.skipped.some((s) => /ambigua/.test(s.motivo)));
+  assert.ok(out.skipped.some((s) => /perfumes_id duplicato/.test(s.motivo)));
+  assert.ok(out.skipped.some((s) => s.nome === 'Gia' && /duplicato/.test(s.motivo)));
+  assert.ok(out.skipped.some((s) => s.nome === 'Placeholder' && /classe D/.test(s.motivo)));
+});
+
+test('eccellenza trittico: nota dominante batte accordo sepolto, stessa scheda mai due volte', async () => {
+  const { familyDominance } = await import('../lib/trittico-exatto.mjs');
+  const ambrata = {
+    brand: 'Casa', name: 'Ambra Vera', main_accords: 'woody, citrus, floral, green, amber',
+    top_notes: 'Amber, Bergamot', middle_notes: 'Iris, Rose', base_notes: 'Amber, Musk',
+    release_year: 2020, concentration: 'Eau de Parfum', url: 'https://www.parfumo.com/x',
+  };
+  const dom = familyDominance(ambrata, 'Ambrata');
+  assert.equal(dom.tier, 'dominante');
+  assert.match(dom.evidence, /accordo amber 5°/);
+  assert.match(dom.evidence, /nota Amber/);
+  const sepolta = { ...ambrata, name: 'Sepolta', main_accords: 'woody, citrus',
+    top_notes: 'A, B, C, D, E, F, Amber', middle_notes: 'Iris, Rose', base_notes: 'G, H, I, J, K, L, Amber' };
+  assert.equal(familyDominance(sepolta, 'Ambrata').tier, 'presente');
+  const solo = completa('Casa', 'Unica');
+  const trio = selectContrastTrio([
+    { categoria: 'Designer', rows: [solo] },
+    { categoria: 'Nicchia', rows: [solo] },
+  ], 'Verde', { seed: 1 });
+  assert.deepEqual(trio.picks, []);
+  assert.deepEqual(trio.categorie_mancanti, ['Designer', 'Nicchia']);
+});
+
+test('eccellenza lotti: A con nota ripetuta respinta anche con fonte ufficiale', () => {
+  const { pronti, report } = preparaLotto(
+    [{ perfumes_id: 1, brand: 'Casa', name: 'Ripetuta' }],
+    { 1: { classe: 'A', fonte_url: 'https://casa.example/x', official_host: 'casa.example',
+      note_testa: 'Musk', note_cuore: 'Musk', note_fondo: 'Musk', rilevata_il: '2026-12-23' } },
+  );
+  assert.deepEqual(pronti, []);
+  assert.match(report[0].motivo, /note uniche/);
 });
