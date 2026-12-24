@@ -28,6 +28,7 @@ import { useAura, resolveAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
 import { motion, useReducedMotion } from 'framer-motion';
 import { processBottleImage, uploadProcessedBottle } from '@/lib/bottle-pipeline';
+import { SegnalazioneErrore, ContestoSegnalazione } from '@/components/SegnalazioneErrore';
 
 type CatalogHit = {
   id: string | number;
@@ -192,6 +193,7 @@ export default function ScannerPage() {
   const [photoIdentity, setPhotoIdentity] = useState<PhotoIdentity>(null);
   const [photoCandidates, setPhotoCandidates] = useState<PhotoCandidate[] | null>(null);
   const [identityState, setIdentityState] = useState<'forte'|'plausibile'|'nessuno'|null>(null);
+  const [segnalazione, setSegnalazione] = useState<ContestoSegnalazione | null>(null);
   const [identityReason, setIdentityReason] = useState('');
   const [identitySource, setIdentitySource] = useState('');
   const [identityMode, setIdentityMode] = useState<'name'|'photo'|'url'>('name');
@@ -538,13 +540,18 @@ export default function ScannerPage() {
       setPhotoIdentity(data.identita || null);
       setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0,3) : []);
       setIdentityState(data.stato || 'nessuno');
+      if ((data.stato || 'nessuno') === 'nessuno') {
+        setSegnalazione({ tipo: 'nessun_candidato', azione: sourceMode, query: [data.identita?.brand_leggibile, data.identita?.nome_leggibile].filter(Boolean).join(' ') || String(payload.name || payload.query || ''), errore: data.motivoStato || '', candidati: [] });
+      } else setSegnalazione(null);
       setIdentityReason(data.motivoStato || '');
       setIdentitySource(data.source?.label || '');
     } catch(err:any){
       if (sourceMode === 'url') {
         setLinkError(linkErrorMessage(String(payload.url || ''), err?.message));
+        setSegnalazione({ tipo: 'link_rifiutato', azione: 'url', query: String(payload.url || ''), errore: err?.message || '' });
       } else {
         showToast(err?.message || 'Prova non riuscita.','error');
+        setSegnalazione({ tipo: 'errore_app', azione: sourceMode, errore: err?.message || '' });
       }
     }
     finally{ setExtracting(false); }
@@ -1129,6 +1136,7 @@ export default function ScannerPage() {
           )}
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={createManualDraft} className="min-h-11 rounded-full border border-white/15 px-4 text-xs font-semibold text-[#F6EFE4]">Nessuno · crea a mano</button>
+            {photoCandidates.length>0&&<button type="button" onClick={()=>setSegnalazione({tipo:'candidato_sbagliato',azione:identityMode,query:[photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' '),candidati:photoCandidates.map(c=>({brand:c.brand,nome:c.nome,concentrazione:c.concentrazione}))})} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Non è questo</button>}
             <button type="button" onClick={()=>{setMode('name');setInputName([photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' '));setPhotoCandidates(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Cerca a mano</button>
             {identityMode==='photo'&&<button type="button" onClick={()=>{setMode('photo');setPhotoCandidates(null);setImagePreview(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Riprova foto</button>}
             {identityMode==='url'&&<button type="button" onClick={()=>{setMode('url');setPhotoCandidates(null);}} className="min-h-11 rounded-full px-3 text-xs font-semibold text-[#B8A9C9]">Altro link</button>}
@@ -1566,6 +1574,7 @@ export default function ScannerPage() {
           </div>
         </section>
       )}
+      <SegnalazioneErrore contesto={segnalazione} messaggio="Qualcosa non ha funzionato." />
     </main>
   );
 }
