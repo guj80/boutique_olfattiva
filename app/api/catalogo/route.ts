@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireUser, supabaseUserClient } from '@/lib/api-auth';
+import { ilikePattern, tokenMatch } from '@/lib/catalog-candidates';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -104,15 +105,32 @@ export async function GET(req: Request) {
 
     const anchorToken = [...tokens].sort((a, b) => b.length - a.length)[0];
 
+    // Pattern con vocali wildcard: "gardenia" trova "Gardénia" (ilike DB è
+    // sensibile agli accenti). AND di tutti i token più ancora sul token
+    // più lungo, così typo e troncamento alfabetico non perdono la riga.
     const queryTable = async (table: string, select: string, nameField: string, limit: number) => {
-      let q: any = (supabase as any).from(table).select(select);
-      for (const t of tokens) q = q.or(`brand.ilike.%${t}%,${nameField}.ilike.%${t}%`);
-      return q.order(nameField, { ascending: true }).limit(limit);
+      const orToken = (t: string) => `brand.ilike.%${ilikePattern(t)}%,${nameField}.ilike.%${ilikePattern(t)}%`;
+      let andQ: any = (supabase as any).from(table).select(select);
+      for (const t of tokens) andQ = andQ.or(orToken(t));
+      const anchorQ: any = (supabase as any).from(table).select(select).or(orToken(anchorToken));
+      const [andRes, anchorRes] = await Promise.all([
+        andQ.order(nameField, { ascending: true }).limit(limit),
+        anchorQ.order(nameField, { ascending: true }).limit(limit),
+      ]);
+      const seen = new Map<string, any>();
+      for (const r of [...(andRes.data || []), ...(anchorRes.data || [])])
+        if (r && r.id !== undefined) seen.set(String(r.id), r);
+      return { data: Array.from(seen.values()) };
     };
     const [ultraRes, catalogRes] = await Promise.all([
       queryTable('ultranicchia_import', 'id, nome, brand, concentrazione', 'nome', 80),
       queryTable('perfumes', 'id, name, brand, release_year, concentration', 'name', 150),
     ]);
+    // Post-filtro per token esatto/fuzzy sul testo ripiegato: mai sottostringa.
+    const tokensCovered = (searchable: string) => {
+      const cand = searchable.split(' ').filter(Boolean);
+      return tokens.every((t) => cand.some((c) => tokenMatch(t, c)));
+    };
 
     const merged = new Map<string, CatalogSearchResult>();
 
@@ -123,7 +141,7 @@ export async function GET(req: Request) {
 
       const conc = canonicalConcentration(row.concentrazione);
       const searchable = fold(`${brand} ${name} ${conc || ''}`);
-      if (!tokens.every((t) => searchable.includes(t))) continue;
+      if (!tokensCovered(searchable)) continue;
 
       const k = makeVariantDedupeKey(brand, name, conc);
       if (!merged.has(k)) {
@@ -146,7 +164,7 @@ export async function GET(req: Request) {
 
       const conc = canonicalConcentration(row.concentration);
       const searchable = fold(`${brand} ${name} ${conc || ''}`);
-      if (!tokens.every((t) => searchable.includes(t))) continue;
+      if (!tokensCovered(searchable)) continue;
 
       const k = makeVariantDedupeKey(brand, name, conc);
       const existing = merged.get(k);
