@@ -80,7 +80,7 @@ export async function POST(req:Request){
     .some((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase());
   if(mode==='manual'&&(found.stato==='nessuno'||topScore<70||soloNomeOmonimi)){
     const query=[identita.brand_leggibile,identita.nome_leggibile].filter(Boolean).join(' ').trim();
-    const budget=await checkAiBudget(supabase,userId,scanId);
+    const budget=await checkAiBudget(supabase,userId,scanId,{scope:'web'});
     ledger=budget.ledger;
     if(budget.ok){
       const t0=Date.now();
@@ -96,9 +96,10 @@ export async function POST(req:Request){
         if(fuoriEsatto&&!candidati.includes(fuoriEsatto)) candidati[candidati.length-1]=fuoriEsatto;
         return response({scanId,mode,identita,candidati,stato:'plausibile',motivoStato:web.motivo,source:{type:'manual',label:'DB zero IA + fallback web dichiarato'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});
       }
-      return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:`${found.motivoStato} ${web.motivo}`,source:{type:'manual',label:'DB zero IA + fallback web dichiarato'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});
+      const nonVerificabile=web.chiamateWeb===0&&found.candidati.length===0;
+      return response({scanId,mode,identita,candidati:found.candidati,stato:nonVerificabile?'sconosciuto':found.stato,motivoStato:nonVerificabile?'Non verificabile ora: ricerca fuori catalogo non disponibile. Non vuol dire assente, riprova piu tardi.':`${found.motivoStato} ${web.motivo}`,source:{type:'manual',label:'DB zero IA + fallback web dichiarato'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});
     }
-    return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:`${found.motivoStato} Fallback web bloccato dai tetti: ${budget.reason||'tetto raggiunto.'}`,source,tentativi:[],chiamateIa:0,chiamateWeb:0,ledger});
+    return response({scanId,mode,identita,candidati:found.candidati,stato:found.candidati.length?found.stato:'sconosciuto',motivoStato:found.candidati.length?`${found.motivoStato} Ricerca fuori catalogo rimandata: limite giornaliero raggiunto.`:'Non verificabile ora: limite giornaliero di ricerca fuori catalogo raggiunto. Non vuol dire assente, riprova domani.',source,tentativi:[],chiamateIa:0,chiamateWeb:0,ledger});
   }
   return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:found.motivoStato,source,tentativi:[],chiamateIa:0,chiamateWeb:0,ledger});
 }

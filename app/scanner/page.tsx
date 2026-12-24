@@ -192,7 +192,7 @@ export default function ScannerPage() {
   const [draft, setDraft] = useState<Partial<Profumo> | null>(null);
   const [photoIdentity, setPhotoIdentity] = useState<PhotoIdentity>(null);
   const [photoCandidates, setPhotoCandidates] = useState<PhotoCandidate[] | null>(null);
-  const [identityState, setIdentityState] = useState<'forte'|'plausibile'|'nessuno'|null>(null);
+  const [identityState, setIdentityState] = useState<'forte'|'plausibile'|'nessuno'|'sconosciuto'|null>(null);
   const [segnalazione, setSegnalazione] = useState<ContestoSegnalazione | null>(null);
   const [identityReason, setIdentityReason] = useState('');
   const [identitySource, setIdentitySource] = useState('');
@@ -540,7 +540,7 @@ export default function ScannerPage() {
       setPhotoIdentity(data.identita || null);
       setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0,3) : []);
       setIdentityState(data.stato || 'nessuno');
-      if ((data.stato || 'nessuno') === 'nessuno') {
+      if ((data.stato || 'nessuno') === 'nessuno' || data.stato === 'sconosciuto') {
         setSegnalazione({ tipo: 'nessun_candidato', azione: sourceMode, query: [data.identita?.brand_leggibile, data.identita?.nome_leggibile].filter(Boolean).join(' ') || String(payload.name || payload.query || ''), errore: data.motivoStato || '', candidati: [] });
       } else setSegnalazione(null);
       setIdentityReason(data.motivoStato || '');
@@ -1112,7 +1112,7 @@ export default function ScannerPage() {
             {identityMode==='photo'&&imagePreview&&<img src={imagePreview} alt="Etichetta" className="h-14 w-11 shrink-0 rounded-lg object-cover border border-white/10" />}
             <div className="min-w-0 flex-1">
               <p className="font-mono text-[10px] uppercase tracking-wider" style={{color:aura.primary}}>
-                {identityState==='forte'?'Corrispondenza forte':identityState==='plausibile'?'Da verificare':'Nessun candidato'} · conferma tua
+                {identityState==='forte'?'Corrispondenza forte':identityState==='plausibile'?'Da verificare':identityState==='sconosciuto'?'Non verificabile ora':'Nessun candidato'} · conferma tua
               </p>
               <h2 className="break-words text-base font-semibold text-[#F6EFE4]">{identityMode==='name'?'Ricerca':identityMode==='url'?'Dal link':'Letto'}: {[photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' — ')||'nome non letto'}</h2>
               <p className="text-xs text-[#B8A9C9]">{photoIdentity?.concentrazione_leggibile||'concentrazione non dichiarata'}{photoIdentity?.formato_ml_leggibile?` · ${photoIdentity.formato_ml_leggibile} ml`:''} · {identityReason}</p>

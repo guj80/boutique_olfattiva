@@ -144,10 +144,10 @@ async function runBenchmark(token, onProgress) {
   }
   const byCat = {};
   for (const r of results) {
-    byCat[r.cat] = byCat[r.cat] || { n: 0, top1: 0, top3: 0, nessuno: 0, falsiForti: 0, web: 0, ms: [] };
+    byCat[r.cat] = byCat[r.cat] || { n: 0, top1: 0, top3: 0, nessuno: 0, sconosciuti: 0, falsiForti: 0, web: 0, ms: [] };
     const b = byCat[r.cat];
     b.n++; b.top1 += r.top1 ? 1 : 0; b.top3 += r.top3 ? 1 : 0; b.nessuno += r.nessuno ? 1 : 0;
-    b.falsiForti += r.falsoForte ? 1 : 0; b.web += r.chiamateWeb; b.ms.push(r.ms);
+    b.sconosciuti += r.stato === 'sconosciuto' ? 1 : 0; b.falsiForti += r.falsoForte ? 1 : 0; b.web += r.chiamateWeb; b.ms.push(r.ms);
   }
   for (const b of Object.values(byCat)) {
     b.ms.sort((a, z) => a - z);
