@@ -108,23 +108,36 @@ export async function GET(req: Request) {
     // Pattern con vocali wildcard: "gardenia" trova "Gardénia" (ilike DB è
     // sensibile agli accenti). AND di tutti i token più ancora sul token
     // più lungo, così typo e troncamento alfabetico non perdono la riga.
+    // Nome esatto + stem ancora: un nome solo comune ("Rose") non deve
+    // essere troncato fuori dai primi N alfabetici, un typo nell'ancora
+    // ("Sauvge") non deve perdere la riga. Post-filtro token decide.
+    const exactNamePatterns = [1, 2, 3]
+      .filter((n) => n <= tokens.length)
+      .map((n) => tokens.slice(-n).map(ilikePattern).join(' '));
+    const anchorStem = anchorToken.slice(0, Math.max(4, anchorToken.length - 2));
     const queryTable = async (table: string, select: string, nameField: string, limit: number) => {
       const orToken = (t: string) => `brand.ilike.%${ilikePattern(t)}%,${nameField}.ilike.%${ilikePattern(t)}%`;
       let andQ: any = (supabase as any).from(table).select(select);
       for (const t of tokens) andQ = andQ.or(orToken(t));
       const anchorQ: any = (supabase as any).from(table).select(select).or(orToken(anchorToken));
-      const [andRes, anchorRes] = await Promise.all([
+      const exactQ: any = (supabase as any).from(table).select(select)
+        .or(exactNamePatterns.map((p) => `${nameField}.ilike.${p}`).join(','));
+      const stemQ: any = (supabase as any).from(table).select(select)
+        .or(`brand.ilike.%${ilikePattern(anchorStem)}%,${nameField}.ilike.%${ilikePattern(anchorStem)}%`);
+      const [andRes, anchorRes, exactRes, stemRes] = await Promise.all([
         andQ.order(nameField, { ascending: true }).limit(limit),
         anchorQ.order(nameField, { ascending: true }).limit(limit),
+        exactQ.order(nameField, { ascending: true }).limit(120),
+        stemQ.order(nameField, { ascending: true }).limit(limit),
       ]);
       const seen = new Map<string, any>();
-      for (const r of [...(andRes.data || []), ...(anchorRes.data || [])])
+      for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(exactRes.data || []), ...(stemRes.data || [])])
         if (r && r.id !== undefined) seen.set(String(r.id), r);
       return { data: Array.from(seen.values()) };
     };
     const [ultraRes, catalogRes] = await Promise.all([
-      queryTable('ultranicchia_import', 'id, nome, brand, concentrazione', 'nome', 80),
-      queryTable('perfumes', 'id, name, brand, release_year, concentration', 'name', 150),
+      queryTable('ultranicchia_import', 'id, nome, brand, concentrazione', 'nome', 120),
+      queryTable('perfumes', 'id, name, brand, release_year, concentration', 'name', 300),
     ]);
     // Post-filtro per token esatto/fuzzy sul testo ripiegato: mai sottostringa.
     const tokensCovered = (searchable: string) => {

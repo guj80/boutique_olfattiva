@@ -82,6 +82,14 @@ export function extractRequestedConcentrationHint(text: string): string {
   return '';
 }
 
+/**
+ * Pattern ilike insensibile agli accenti: vocali wildcard `_`, così
+ * "gardenia" trova "Gardénia". Post-filtro per token sul testo ripiegato.
+ */
+export function ilikePattern(token: string): string {
+  return foldPerfumeText(token).replace(/[^a-z0-9]/g, '').replace(/[aeiou]/g, '_');
+}
+
 export function extractSearchTokens(target: string): string[] {
   return foldPerfumeText(target)
     .split(' ')
@@ -128,6 +136,20 @@ export function extractPerfumeHintFromUrl(rawUrl: string): string {
   }
 }
 
+
+/** Token uguali o typo ragionevole (1 lettera da 5+, 2 da 9+). Mai sottostringa. */
+function tokenEq(a: string, b: string): boolean {
+  if (a === b) return true;
+  const min = Math.min(a.length, b.length);
+  if (min < 5 || Math.abs(a.length - b.length) > 2) return false;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length] <= (min >= 9 ? 2 : 1);
+}
+
 /**
  * Cerca in cascata ultranicchia_import (priorità 1) e perfumes (priorità 2).
  */
@@ -146,31 +168,35 @@ export async function resolveCatalogPerfume(
   }
 
   const anchor = [...tokens].sort((a, b) => b.length - a.length)[0];
-  const tailToken = tokens[tokens.length - 1];
   const reqBucket =
     concentrationBucket(requestedConc) || extractRequestedConcentrationHint(target);
 
+  // Fetch come ricerca a mano: AND token + ancora + nome esatto + stem,
+  // pattern accent-insensibile. Prima: solo ancora/coda, limit 120/150
+  // senza ordine = riga giusta troncata o persa per accento/typo.
+  const exactNamePatterns = [1, 2, 3]
+    .filter((n) => n <= tokens.length)
+    .map((n) => tokens.slice(-n).map(ilikePattern).join(' '));
+  const anchorStem = anchor.slice(0, Math.max(4, anchor.length - 2));
+  const fetchTable = async (table: string, nameField: string, limit: number) => {
+    const orToken = (t: string) => `brand.ilike.%${ilikePattern(t)}%,${nameField}.ilike.%${ilikePattern(t)}%`;
+    const run = (build: (q: any) => any, lim: number) =>
+      withTimeout(Promise.resolve(build(supabase.from(table).select('*')).order(nameField, { ascending: true }).limit(lim)), 3500)
+        .catch(() => ({ data: [] as any[] }));
+    const [andRes, anchorRes, exactRes, stemRes] = await Promise.all([
+      run((q: any) => tokens.reduce((acc: any, t: string) => acc.or(orToken(t)), q), limit),
+      run((q: any) => q.or(orToken(anchor)), limit),
+      run((q: any) => q.or(exactNamePatterns.map((p) => `${nameField}.ilike.${p}`).join(',')), 120),
+      run((q: any) => q.or(`brand.ilike.%${ilikePattern(anchorStem)}%,${nameField}.ilike.%${ilikePattern(anchorStem)}%`), limit),
+    ]);
+    const seen = new Map<string, any>();
+    for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(exactRes.data || []), ...(stemRes.data || [])])
+      if (r && r.id !== undefined) seen.set(String(r.id), r);
+    return { data: Array.from(seen.values()) };
+  };
   const [ultraRes, catRes] = await Promise.all([
-    withTimeout(
-      Promise.resolve(
-        supabase
-          .from('ultranicchia_import')
-          .select('*')
-          .or(`brand.ilike.%${anchor}%,nome.ilike.%${anchor}%,nome.ilike.%${tailToken}%`)
-          .limit(120)
-      ),
-      3500
-    ).catch(() => ({ data: [] })),
-    withTimeout(
-      Promise.resolve(
-        supabase
-          .from('perfumes')
-          .select('*')
-          .or(`brand.ilike.%${anchor}%,name.ilike.%${anchor}%,name.ilike.%${tailToken}%`)
-          .limit(150)
-      ),
-      3500
-    ).catch(() => ({ data: [] })),
+    fetchTable('ultranicchia_import', 'nome', 200),
+    fetchTable('perfumes', 'name', 600),
   ]);
 
   const candidates: Array<{ rec: DbRecord; source: 'ultranicchia' | 'perfumes'; score: number }> =
@@ -178,7 +204,8 @@ export async function resolveCatalogPerfume(
 
   for (const row of ultraRes.data || []) {
     const full = foldPerfumeText(`${row.brand || ''} ${row.nome || ''}`);
-    if (!tokens.every((t) => full.includes(t))) continue;
+    const fullTokens = full.split(' ').filter(Boolean);
+    if (!tokens.every((t) => fullTokens.some((c) => tokenEq(t, c)))) continue;
 
     const rowBucket = concentrationBucket(row.concentrazione);
     // Priorità alta a ultranicchia_import rispetto a perfumes
@@ -213,7 +240,8 @@ export async function resolveCatalogPerfume(
 
   for (const row of catRes.data || []) {
     const full = foldPerfumeText(`${row.brand || ''} ${row.name || ''}`);
-    if (!tokens.every((t) => full.includes(t))) continue;
+    const fullTokens = full.split(' ').filter(Boolean);
+    if (!tokens.every((t) => fullTokens.some((c) => tokenEq(t, c)))) continue;
 
     const rowBucket = concentrationBucket(row.concentration);
     let score = 90 - full.length;

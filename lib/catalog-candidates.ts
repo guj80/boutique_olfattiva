@@ -6,7 +6,8 @@
 // su maison+nome insieme, mostrare omonimi di altre maison e creazioni
 // della maison scritta come ipotesi dichiarate, e non perdere righe per
 // accenti (Gardénia) o per troncamento alfabetico della query DB.
-import { foldPerfumeText, extractSearchTokens, concentrationBucket } from './perfume-resolver';
+import { foldPerfumeText, extractSearchTokens, concentrationBucket, ilikePattern } from './perfume-resolver';
+export { ilikePattern };
 
 export type CandidateState = 'forte' | 'plausibile' | 'nessuno';
 export interface CatalogCandidate {
@@ -152,6 +153,10 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
     if (reqBucket && bucket) {
       if (reqBucket === bucket) { score += 5; motivi.push('concentrazione concorde'); }
       else { score -= 5; conflitto = true; differenze.push(`concentrazione diversa: letto “${concentrazione}”, catalogo “${conc}”`); }
+    } else if (reqBucket && !bucket) {
+      // Concentrazione richiesta ma non dichiarata in catalogo: mai pari
+      // alla variante certa, differenza esplicita (ignoto ≠ concorde).
+      score -= 3; differenze.push(`concentrazione non dichiarata in catalogo: verifica che sia “${concentrazione}”`);
     }
     if (score < CANDIDATE_THRESHOLD) continue;
     const c: CatalogCandidate = {
@@ -185,15 +190,6 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => { const t = setTimeout(() => reject(new Error('timeout')), ms); p.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); }); });
 }
 
-/**
- * Pattern ilike insensibile agli accenti: le vocali diventano wildcard `_`,
- * così "gardenia" trova "Gardénia" e un typo su vocale non perde la riga.
- * Il post-filtro per token resta esatto/fuzzy sul testo ripiegato.
- */
-export function ilikePattern(token: string): string {
-  return foldPerfumeText(token).replace(/[^a-z0-9]/g, '').replace(/[aeiou]/g, '_');
-}
-
 export async function findCatalogCandidateResult(supabase: any, brand: string, nome: string, concentrazione?: string | null): Promise<CandidateResult> {
   if (!supabase || (!nome.trim() && !brand.trim())) return evaluateCatalogCandidates([], brand, nome, concentrazione);
   const tokens = Array.from(new Set(extractSearchTokens(`${brand} ${nome}`))).slice(0, 5);
@@ -203,22 +199,32 @@ export async function findCatalogCandidateResult(supabase: any, brand: string, n
   const run = (table: string, select: string, bf: string, nf: string, build: (q: any) => any, limit: number) =>
     withTimeout(Promise.resolve(build(supabase.from(table).select(select)).order(nf, { ascending: true }).limit(limit)), 3500)
       .catch(() => ({ data: [] as any[] }));
+  // Nome esatto (ultimi 1-3 token della query libera): senza, un nome solo
+  // comune ("Rose") viene troncato fuori dai primi N alfabetici dell'ancora.
+  const exactNamePatterns = [1, 2, 3]
+    .filter((n) => n <= tokens.length)
+    .map((n) => tokens.slice(-n).map(ilikePattern).join(' '));
+  // Stem dell'ancora: un typo con consonante caduta nell'ancora ("Sauvge")
+  // non combacia col pattern pieno; lo stem iniziale sì, post-filtro decide.
+  const anchorStem = anchor.slice(0, Math.max(4, anchor.length - 2));
   const perTable = async (table: string, select: string, bf: string, nf: string, andLimit: number, anchorLimit: number) => {
     const orToken = (t: string) => `${bf}.ilike.%${ilikePattern(t)}%,${nf}.ilike.%${ilikePattern(t)}%`;
-    const [andRes, anchorRes, brandRes] = await Promise.all([
+    const [andRes, anchorRes, brandRes, exactRes, stemRes] = await Promise.all([
       run(table, select, bf, nf, (q: any) => tokens.reduce((acc: any, t: string) => acc.or(orToken(t)), q), andLimit),
       run(table, select, bf, nf, (q: any) => q.or(orToken(anchor)), anchorLimit),
       run(table, select, bf, nf, (q: any) => q.ilike(bf, `%${ilikePattern(tokens[0])}%`), anchorLimit),
+      run(table, select, bf, nf, (q: any) => q.or(exactNamePatterns.map((p) => `${nf}.ilike.${p}`).join(',')), 120),
+      run(table, select, bf, nf, (q: any) => q.or(`${bf}.ilike.%${ilikePattern(anchorStem)}%,${nf}.ilike.%${ilikePattern(anchorStem)}%`), anchorLimit),
     ]);
     const seen = new Map<string, any>();
-    for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(brandRes.data || [])])
+    for (const r of [...(andRes.data || []), ...(anchorRes.data || []), ...(brandRes.data || []), ...(exactRes.data || []), ...(stemRes.data || [])])
       if (r && r.id !== undefined) seen.set(String(r.id), r);
     return Array.from(seen.values());
   };
 
   const [ultra, cat, coll] = await Promise.all([
-    perTable('ultranicchia_import', 'id, brand, nome, concentrazione', 'brand', 'nome', 80, 120),
-    perTable('perfumes', 'id, brand, name, concentration, release_year', 'brand', 'name', 150, 250),
+    perTable('ultranicchia_import', 'id, brand, nome, concentrazione', 'brand', 'nome', 120, 200),
+    perTable('perfumes', 'id, brand, name, concentration, release_year', 'brand', 'name', 300, 600),
     perTable('profumi', 'id, brand, nome, concentrazione', 'brand', 'nome', 60, 60),
   ]);
   const rows: CandidateRow[] = [
