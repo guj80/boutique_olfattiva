@@ -73,11 +73,11 @@ export async function POST(req:Request){
   // tetti ai_calls prima, registro dopo, dichiarata nella risposta.
   // La ricerca DB resta zero IA; il fallback non lo è e non finge di esserlo.
   const topScore=found.candidati[0]?.score||0;
-  // Solo nome con omonimi esatti di più maison: il catalogo plausibile
-  // non blocca il fuori DB dichiarato (Angel Dust: Fugazzi fuori DB).
-  const soloNomeOmonimi=!identita.brand_leggibile&&new Set(found.candidati
-    .filter((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase())
-    .map((c:any)=>c.brand.toLowerCase())).size>=2;
+  // Solo nome esatto in catalogo: ipotesi fuori DB sempre dichiarata,
+  // anche con uno o due omonimi (Angel Dust: Fugazzi fuori DB non deve
+  // sparire perché Arcana è già in catalogo).
+  const soloNomeOmonimi=!identita.brand_leggibile&&found.candidati
+    .some((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase());
   if(mode==='manual'&&(found.stato==='nessuno'||topScore<70||soloNomeOmonimi)){
     const query=[identita.brand_leggibile,identita.nome_leggibile].filter(Boolean).join(' ').trim();
     const budget=await checkAiBudget(supabase,userId,scanId);
