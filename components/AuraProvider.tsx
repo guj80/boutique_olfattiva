@@ -13,38 +13,38 @@ export interface AuraPair {
 
 export const SECTION_THEMES: Record<string, AuraPair> = {
   atelier: {
-    primary: '#10B981',   // Smeraldo Neon coerente col logo originale in Home
+    primary: '#6FB39A',   // Salvia/smeraldo controllato, non fluorescente
     secondary: '#1E1035', // Viola/Notte profondo
     familyLabel: 'Atelier',
   },
   collezione: {
-    primary: '#38BDF8',   // Blu Talisman / Ciano Scultoreo
+    primary: '#86AECB',   // Blu polvere controllato
     secondary: '#0B1D3A', // Blu Abissale
     familyLabel: 'Collezione',
   },
   scanner: {
-    primary: '#F59E0B',   // Ambra / Oro Liquido (Naxos)
-    secondary: '#291507', // Mogano Scuro
+    primary: '#C98A9B',   // Rosa antico controllato (niente arancio dominante)
+    secondary: '#2A1230', // Prugna profondo
     familyLabel: 'Scanner',
   },
   radar: {
-    primary: '#C084FC',   // Ametista Luminoso
+    primary: '#B79FD1',   // Ametista polverosa
     secondary: '#240B36', // Indaco Notturno
     familyLabel: 'Radar',
   },
   diario: {
-    primary: '#FB7185',   // Rubino Chiaro ad alto contrasto (zero effetto tono su tono)
+    primary: '#D18A9B',   // Rosa antico profondo
     secondary: '#280917', // Bordeaux Abissale
     familyLabel: 'Diario',
   },
 };
 
 const FALLBACK_PALETTES: Array<[string, string]> = [
-  ['#38BDF8', '#172554'],
-  ['#34D399', '#06281E'],
-  ['#C084FC', '#2E1065'],
-  ['#FB7185', '#4C1127'],
-  ['#F59E0B', '#592212'],
+  ['#86AECB', '#172554'],
+  ['#6FB39A', '#06281E'],
+  ['#B79FD1', '#2E1065'],
+  ['#D18A9B', '#4C1127'],
+  ['#C98A9B', '#3A1630'],
 ];
 
 function hashString(str: string): number {

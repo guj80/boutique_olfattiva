@@ -31,7 +31,7 @@ export function Aura() {
           y: { duration: 26, repeat: Infinity, ease: 'easeInOut' },
           scale: { duration: 20, repeat: Infinity, ease: 'easeInOut' },
         }}
-        className="absolute -top-24 -left-16 h-[340px] w-[340px] sm:h-[460px] sm:w-[460px] rounded-full opacity-35 blur-[80px] will-change-transform"
+        className="absolute -top-24 -left-16 h-[340px] w-[340px] sm:h-[460px] sm:w-[460px] rounded-full opacity-20 blur-[80px] will-change-transform"
       />
 
       <motion.div
@@ -51,10 +51,10 @@ export function Aura() {
           y: { duration: 24, repeat: Infinity, ease: 'easeInOut' },
           scale: { duration: 25, repeat: Infinity, ease: 'easeInOut' },
         }}
-        className="absolute top-[28%] -right-20 h-[360px] w-[360px] sm:h-[480px] sm:w-[480px] rounded-full opacity-40 blur-[90px] will-change-transform"
+        className="absolute top-[28%] -right-20 h-[360px] w-[360px] sm:h-[480px] sm:w-[480px] rounded-full opacity-25 blur-[90px] will-change-transform"
       />
 
-      <div className="absolute inset-0 bg-gradient-to-b from-[#140D1C]/35 via-[#140D1C]/65 to-[#140D1C]/90" />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#140D1C]/55 via-[#140D1C]/78 to-[#140D1C]/94" />
       <div className="aura-grain absolute inset-0 opacity-[0.07]" />
     </div>
   );
