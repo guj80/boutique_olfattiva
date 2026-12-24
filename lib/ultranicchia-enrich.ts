@@ -5,7 +5,7 @@
 import { callAIWithFallback } from '@/lib/gemini-engine';
 import { tavilySearch, tavilyExtract, hasTavilyKey } from '@/lib/web-search';
 import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
-import { classifySourceUrl, officialHostForBrand, RETAILER_HOSTS } from '@/lib/source-policy';
+import { classifyImportSourceUrl, officialHostForBrand, RETAILER_HOSTS, REFERENCE_HOSTS } from '@/lib/source-policy';
 import { formatPerfumeNote } from '@/lib/dictionary';
 import { normalizeFamily } from '@/lib/families';
 
@@ -22,6 +22,7 @@ export interface EnrichContext {
   supabase: any;
   userId: string;
   scanId: string;
+  fonteDettagli?: any;
 }
 
 function isEnrichedData(data: unknown): data is EnrichedPerfumeData {
@@ -98,12 +99,18 @@ export async function enrichStagingPerfume(
     updatePayload: { stato: 'needs_review', motivo_review: [motivo] },
   });
   if (!hasTavilyKey()) return notFound('ricerca_non_configurata');
-  if (!officialHostForBrand(brand)) return notFound('casa_ufficiale_non_nota');
-
+  const declaredDetails = Array.isArray(ctx.fonteDettagli) ? ctx.fonteDettagli : [];
+  const declaredUrls = declaredDetails.flatMap((d: any) => [
+    d?.url,
+    ...(Array.isArray(d?.fonti) ? d.fonti.map((f: any) => f?.url) : []),
+  ]).filter(Boolean);
+  const declaredHosts = Array.from(new Set(declaredUrls.map((url: string) => {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+  }).filter(Boolean)));
   const officialHost = officialHostForBrand(brand);
-  const domains = officialHost ? [officialHost] : []; // piramide solo casa ufficiale; rivenditore mai fonte piramide
+  const domains = Array.from(new Set([officialHost, ...declaredHosts, ...RETAILER_HOSTS, ...REFERENCE_HOSTS].filter(Boolean))) as string[];
 
-  // 1. Una sola ricerca, solo domini ammessi.
+  // 1. Una sola ricerca multi-fonte: casa preferita, poi fonti dichiarate.
   const budget1 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
     maxScanCalls: MAX_SCAN_CALLS,
   });
@@ -127,14 +134,15 @@ export async function enrichStagingPerfume(
   // Solo fonti ammesse che nominano davvero brand e creazione.
   const brandKey = foldKey(brand);
   const nomeKey = foldKey(nome);
+  const rank = (tipo: string) => tipo === 'casa' ? 0 : tipo === 'rivenditore' ? 1 : tipo === 'riferimento' ? 2 : 3;
   const admitted = webData.results
-    .map((r) => ({ ...r, source: classifySourceUrl(r.url) }))
+    .map((r) => ({ ...r, source: classifyImportSourceUrl(r.url) }))
     .filter((r) => r.source.ok)
     .filter((r) => {
       const hay = foldKey(`${r.title} ${r.url} ${r.content}`);
       return hay.includes(nomeKey) && (hay.includes(brandKey) || r.source.sourceType === 'casa');
     })
-    .sort((a, b) => (a.source.sourceType === 'casa' ? 0 : 1) - (b.source.sourceType === 'casa' ? 0 : 1));
+    .sort((a, b) => rank(a.source.sourceType) - rank(b.source.sourceType));
   if (admitted.length === 0) return notFound('nessuna_fonte_ammessa');
 
   const fonte = admitted[0];
@@ -166,7 +174,7 @@ Estrai i dati tecnici SOLO per questo profumo, SOLO dal testo fonte:
 Brand: "${brand}"
 Nome: "${nome}"
 
-Testo fonte (${fonte.source.sourceType === 'casa' ? 'sito della casa' : 'rivenditore autorizzato'}):
+Testo fonte (${fonte.source.sourceType === 'casa' ? 'sito della casa' : fonte.source.sourceType === 'rivenditore' ? 'rivenditore' : fonte.source.sourceType === 'riferimento' ? 'riferimento dichiarato non ufficiale' : 'fonte dichiarata da confermare'}):
 ---
 ${contextText.slice(0, 6000)}
 ---
@@ -248,7 +256,7 @@ REGOLE TASSATIVE:
         motivo_review: hasFullPyramid ? [] : [lineari ? 'note_lineari_non_piramide' : hasAnyNote ? 'piramide_parziale' : 'note_non_trovate_in_fonte'],
         fonte_dettagli: [
           {
-            fonte: fonte.source.sourceType === 'casa' ? 'sito_casa' : 'rivenditore_autorizzato',
+            fonte: fonte.source.sourceType, diritti_quarantena: fonte.source.sourceType === 'riferimento', promuovibile: false,
             url: fonte.url,
             data_estrazione: new Date().toISOString(),
           },

@@ -21,6 +21,7 @@ const OFFICIAL: Record<string,string> = {
 // Match host esatto o sottodominio vero, mai sottostringa:
 // sephora.evil.com non e' un rivenditore, fragrantica.evil.com non passa.
 const RETAILERS = ['sephora.it','sephora.fr','sephora.com','sephora.de','sephora.es','douglas.it','douglas.de','douglas.fr','pinalli.it','luckyscent.com','jovoyparis.com','noseparis.com','bloomperfume.co.uk','mazzolari.com','olfattorio.com','profumix.com','50-ml.com','ausliebezumduft.de','essenza-nobile.de','firstinfragrance.com'];
+const REFERENCE = ['fragrantica.com','parfumo.com'];
 const BLOCKED = ['amazon.it','amazon.com','amazon.de','amazon.fr','amazon.es','amazon.co.uk','ebay.it','ebay.com','ebay.de','ebay.fr','ebay.es','ebay.co.uk','notino.it','notino.com','notino.de','notino.fr','notino.es','fragrantica.com','parfumo.com','basenotes.net','basenotes.com','wikipedia.org','youtube.com','instagram.com','facebook.com','tiktok.com','reddit.com','massoedition.com','ginembassy.com'];
 const KNOWN_LABELS = new Set(['parfumo','fragrantica','basenotes','wikipedia','sephora','douglas','pinalli','notino','amazon','ebay','luckyscent']);
 function hostMatches(host:string,domain:string){return host===domain||host.endsWith('.'+domain);}
@@ -84,3 +85,31 @@ export function officialHostForBrand(brand:string):string|null{
   }
   return null;
 }
+
+
+// Import brand: casa preferita, non obbligatoria. Rivenditori e riferimenti
+// dichiarati sono fonti di staging da confermare; dominio ignoto resta
+// dichiarato/in revisione, mai promosso a ufficiale dal solo link.
+export interface ImportSourceClass {
+  ok: boolean;
+  sourceType: 'casa' | 'rivenditore' | 'riferimento' | 'sconosciuta';
+  brand: string | null;
+  host: string;
+  verified: boolean;
+  reason: string;
+}
+export function classifyImportSourceUrl(raw: string): ImportSourceClass {
+  let u: URL;
+  try { u = new URL(raw.trim()); } catch { return { ok:false, sourceType:'sconosciuta', brand:null, host:'', verified:false, reason:'Link non valido.' }; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) {
+    return { ok:false, sourceType:'sconosciuta', brand:null, host, verified:false, reason:'Serve https senza credenziali o porte non standard.' };
+  }
+  const official = Object.entries(OFFICIAL).find(([d]) => hostMatches(host, d));
+  if (official) return { ok:true, sourceType:'casa', brand:official[1], host, verified:true, reason:'Casa nota.' };
+  if (RETAILERS.some((d) => hostMatches(host, d))) return { ok:true, sourceType:'rivenditore', brand:null, host, verified:true, reason:'Rivenditore noto.' };
+  if (REFERENCE.some((d) => hostMatches(host, d))) return { ok:true, sourceType:'riferimento', brand:null, host, verified:true, reason:'Riferimento dichiarato, non ufficiale.' };
+  if (isBlockedHost(host)) return { ok:false, sourceType:'sconosciuta', brand:null, host, verified:false, reason:'Fonte non ammessa.' };
+  return { ok:true, sourceType:'sconosciuta', brand:null, host, verified:false, reason:'Dominio dichiarato, da confermare.' };
+}
+export const REFERENCE_HOSTS = [...REFERENCE];

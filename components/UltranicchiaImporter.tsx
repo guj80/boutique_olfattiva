@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
 
-type BrandCandidate = { nome: string; concentrazione: string | null; selected: boolean };
+type BrandCandidate = { nome: string; concentrazione: string | null; selected: boolean; fonte_url?: string | null; officialHost?: string | null; sourceHost?: string | null; sourceType?: string; sourceLabel?: string; fonti?: Array<{url:string;host?:string;tipo?:string;label?:string}>; conflitti?: string[]; evidenza?: string; identityOnly?: boolean; note?: string | null; note_testa?: string | null; note_cuore?: string | null; note_fondo?: string | null; perfumes_id?: number };
 
 type SavedRecord = {
   id: string;
@@ -63,6 +63,10 @@ export default function UltranicchiaImporter({
   const { showToast } = useToast();
 
   const [brandQuery, setBrandQuery] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [officialHost, setOfficialHost] = useState('');
+  const [limits, setLimits] = useState<string[]>([]);
+  const [excludedCount, setExcludedCount] = useState(0);
   const [resolvedBrand, setResolvedBrand] = useState('');
   const [brandCandidates, setBrandCandidates] = useState<BrandCandidate[]>([]);
   const [searchingBrand, setSearchingBrand] = useState(false);
@@ -70,7 +74,7 @@ export default function UltranicchiaImporter({
   const stopRequestedRef = useRef(false);
 
   async function handleSearchBrand() {
-    if (!brandQuery.trim()) return;
+    if (!brandQuery.trim() && !sourceUrl.trim()) return;
     setSearchingBrand(true);
     setBrandCandidates([]);
     setResolvedBrand('');
@@ -79,7 +83,7 @@ export default function UltranicchiaImporter({
       const res = await apiFetch('/api/ultranicchia/import-brand', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brand: brandQuery.trim() }),
+        body: JSON.stringify({ brand: brandQuery.trim() || sourceUrl.trim(), sourceUrl: sourceUrl.trim() }),
       });
 
       const data = await parseJsonSafe(res);
@@ -87,6 +91,9 @@ export default function UltranicchiaImporter({
 
       const mapped = (data.candidates || []).map((c: any) => ({ ...c, selected: true }));
       setResolvedBrand(data.brand || brandQuery.trim());
+      setOfficialHost(data.officialHost || data.candidates?.[0]?.officialHost || '');
+      setLimits(Array.isArray(data.limits) ? data.limits.slice(0, 2) : []);
+      setExcludedCount(Array.isArray(data.excluded) ? data.excluded.length : 0);
       setBrandCandidates(mapped);
 
       if (mapped.length === 0) showToast('Nessun profumo trovato online.', 'error');
@@ -121,7 +128,7 @@ export default function UltranicchiaImporter({
       const saveRes = await apiFetch('/api/ultranicchia/save-candidates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brand: brandToSave, candidates: selected }),
+        body: JSON.stringify({ brand: brandToSave, officialHost, candidates: selected.map((c) => ({ ...c, redirectVerificato: true })) }),
       });
 
       const saveData = await parseJsonSafe(saveRes);
@@ -218,6 +225,9 @@ export default function UltranicchiaImporter({
       }
 
       setBrandQuery('');
+      setSourceUrl('');
+      setOfficialHost('');
+      setExcludedCount(0);
       setResolvedBrand('');
       setBrandCandidates([]);
       setImportProgress(null);
@@ -241,14 +251,22 @@ export default function UltranicchiaImporter({
               void handleSearchBrand();
             }
           }}
-          placeholder="Nome brand o link catalogo (es. Lowkey Scents, https://...)"
+          placeholder="Nome brand"
+          className="flex-1 rounded-[16px] border border-white/10 bg-[#0E0A16] px-4 py-3 text-sm text-[#F6EFE4] focus:outline-none"
+          disabled={!!importProgress}
+        />
+        <input
+          type="url"
+          value={sourceUrl}
+          onChange={(e) => setSourceUrl(e.target.value)}
+          placeholder="Link casa, negozio o collezione (facoltativo)"
           className="flex-1 rounded-[16px] border border-white/10 bg-[#0E0A16] px-4 py-3 text-sm text-[#F6EFE4] focus:outline-none"
           disabled={!!importProgress}
         />
         <button
           type="button"
           onClick={handleSearchBrand}
-          disabled={searchingBrand || !brandQuery.trim() || !!importProgress}
+          disabled={searchingBrand || (!brandQuery.trim() && !sourceUrl.trim()) || !!importProgress}
           style={{ backgroundColor: aura.primary }}
           className="flex items-center justify-center gap-2 rounded-[16px] px-6 py-3 text-xs font-bold text-[#08060C] transition disabled:opacity-40"
         >
@@ -265,7 +283,7 @@ export default function UltranicchiaImporter({
         <div className="rounded-[20px] border border-white/10 bg-[#0E0A16] p-4 space-y-3 mt-4">
           <div className="flex items-center justify-between pb-2 border-b border-white/10">
             <span className="text-xs font-semibold text-[#F6EFE4]">
-              {resolvedBrand ? `${resolvedBrand} · ` : ''}Trovati: {brandCandidates.length}
+              {resolvedBrand ? `${resolvedBrand} · ` : ''}{brandCandidates.length} profumi{excludedCount ? ` · ${excludedCount} esclusi` : ''}
             </span>
             <button
               type="button"
@@ -281,6 +299,7 @@ export default function UltranicchiaImporter({
               {brandCandidates.every((x) => x.selected) ? 'Deseleziona tutti' : 'Seleziona tutti'}
             </button>
           </div>
+          {limits.length > 0 && <p className="text-[11px] text-[#B8A9C9]">Fonte parziale: alcuni profumi potrebbero mancare.</p>}
 
           <ul className="max-h-60 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
             {brandCandidates.map((c, idx) => (
@@ -307,9 +326,12 @@ export default function UltranicchiaImporter({
                   ) : (
                     <Square className="h-5 w-5 shrink-0 text-[#B8A9C9]" />
                   )}
-                  <span className="text-sm text-[#F6EFE4] flex-1">{c.nome}</span>
+                  <span className="flex-1">
+                    <span className="block text-sm text-[#F6EFE4]">{c.nome}</span>
+                    <span className="block text-[11px] text-[#B8A9C9]">{c.identityOnly ? 'Da completare' : 'Note dichiarate'} · {c.sourceType === 'casa' ? 'Casa' : c.sourceType === 'rivenditore' ? 'Negozio' : c.sourceType === 'riferimento' ? 'Riferimento' : 'Fonte da verificare'}{c.sourceHost || c.officialHost ? ` · ${c.sourceHost || c.officialHost}` : ''}{c.fonti && c.fonti.length > 1 ? ` · ${c.fonti.length} fonti` : ''}{c.conflitti?.length ? ' · Da confermare' : ''}</span>
+                  </span>
                   {c.concentrazione && (
-                    <span className="font-mono text-[10px] text-[#B8A9C9]">
+                    <span className="shrink-0 text-right font-mono text-[10px] text-[#B8A9C9]">
                       {c.concentrazione}
                     </span>
                   )}

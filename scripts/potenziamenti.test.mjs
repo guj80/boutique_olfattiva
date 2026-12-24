@@ -124,7 +124,7 @@ test('pilota Rancé: A in staging needs_review, D/duplicato/aggregatore respinti
   assert.equal(skipped.length, 3);
   assert.ok(skipped.some((s) => /classe D/.test(s.motivo)));
   assert.ok(skipped.some((s) => /duplicato/.test(s.motivo)));
-  assert.ok(skipped.some((s) => /non ufficiale/.test(s.motivo)));
+  assert.ok(skipped.some((s) => /non ufficiale|dominio fonte diverso/.test(s.motivo)));
 });
 
 test('gate: C solo-descrizione e http respinti, B lineare ammesso needs_review', () => {

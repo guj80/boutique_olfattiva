@@ -53,13 +53,13 @@ test('negativi host: spoofing sottodominio, userinfo, porta, http mai ufficiali'
 
 test('gate import: sconosciuto senza officialHost respinto, rivenditore/aggregatore mai piramide', () => {
   assert.equal(valutaFonteImport({ fonteUrl: 'https://casa-ignota.example/x' }).ok, false);
-  assert.match(valutaFonteImport({ fonteUrl: 'https://casa-ignota.example/x' }).motivo, /host ufficiale non dichiarato/);
+  assert.match(valutaFonteImport({ fonteUrl: 'https://casa-ignota.example/x' }).motivo, /host fonte non dichiarato/);
   const dichiarato = valutaFonteImport({ fonteUrl: 'https://casa-ignota.example/x', officialHostClient: 'casa-ignota.example' });
   assert.equal(dichiarato.ok, true);
   assert.equal(dichiarato.host_ufficiale_verificato_server, false);
   assert.equal(dichiarato.fonte.tipo, 'sconosciuta'); // dichiarato != verificato
-  assert.equal(valutaFonteImport({ fonteUrl: 'https://www.sephora.it/x', officialHostClient: 'sephora.it' }).ok, false);
-  assert.equal(valutaFonteImport({ fonteUrl: 'https://www.parfumo.com/x', officialHostClient: 'parfumo.com' }).ok, false);
+  assert.equal(valutaFonteImport({ fonteUrl: 'https://www.sephora.it/x', officialHostClient: 'sephora.it' }).ok, true);
+  const riferimento = valutaFonteImport({ fonteUrl: 'https://www.parfumo.com/x', officialHostClient: 'parfumo.com' }); assert.equal(riferimento.ok, true); assert.equal(riferimento.diritti_quarantena, true);
   assert.equal(valutaFonteImport({ fonteUrl: 'https://sephora.evil.com/x', officialHostClient: 'sephora.evil.com' }).ok, false);
   assert.equal(valutaFonteImport({ fonteUrl: 'https://altra.example/x', officialHostServer: 'guerlain.com' }).ok, false);
   assert.equal(valutaFonteImport({ fonteUrl: 'https://www.guerlain.com/x', officialHostServer: 'guerlain.com' }).host_ufficiale_verificato_server, true);
@@ -96,7 +96,7 @@ test('staging B lineare: note_testa null, provenance senza livelli; EDT/EDP dist
   assert.equal(out.rows[0].fonte_dettagli[0].provenance[0].tipo, 'note_dichiarate_senza_livelli');
   assert.equal(out.rows[0].fonte_dettagli[0].promuovibile, false);
   assert.ok(out.skipped.some((s) => /duplicato/.test(s.motivo)));
-  assert.ok(out.skipped.some((s) => /non ufficiale|host ufficiale/.test(s.motivo)));
+  assert.ok(out.skipped.some((s) => /dominio fonte diverso|non ufficiale|host ufficiale/.test(s.motivo)));
 });
 
 test('contrasto: piramide/epoca/naso dichiarati, assenti non stimati', () => {

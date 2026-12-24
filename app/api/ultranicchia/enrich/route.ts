@@ -36,6 +36,7 @@ export async function POST(req: Request) {
       supabase: supabaseAdmin,
       userId: (auth as any).user?.id || 'utente',
       scanId: crypto.randomUUID(),
+      fonteDettagli: record.fonte_dettagli,
     });
 
     // Merge non distruttivo: mai null sopra valore presente, provenance append.
