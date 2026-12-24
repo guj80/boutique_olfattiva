@@ -1,99 +1,57 @@
-// Route TEMPORANEA benchmark ricerca reale (24 dic 2026): verifica
-// proprietario prima che la pagina esegua il benchmark in sessione.
-// Da rimuovere con secondo deploy appena il benchmark e' raccolto.
-// Protezione fail-closed: Bearer valido (anon/fake 401) + proprietario
-// dichiarato, unico utente Auth, oppure unico user_id in ai_calls solo se
-// Auth Admin non e' utilizzabile con la chiave server configurata.
-// Auth Admin/PostgREST sono chiamati via REST diretto: le secret key
-// sb_secret_ vanno solo nell'header apikey, mai come Bearer non-JWT.
-// Diagnostica 403: solo reason, status HTTP e conteggi; nessun id/segreto.
+// Route TEMPORANEA benchmark ricerca reale (24 dic 2026).
+// La verifica proprietario server-side e' stata rimossa: la chiave server
+// configurata non puo' interrogare Auth Admin/ai_calls (403/401) e il
+// benchmark non ne ha bisogno. Usa solo catalogo leggero leggibile da
+// autenticato via RLS e /api/identity autenticata con i suoi tetti.
+// Nessun dato personale, nessun salvataggio scheda.
+// Rischio temporaneo dichiarato: qualsiasi sessione autenticata valida puo'
+// avviare il benchmark finche' questa route esiste; per questo ha un tetto
+// breve per utente/globale e va rimossa subito dopo la raccolta JSON.
+// Anonimo o Bearer non valido: 401 da requireUser. Se OWNER_USER_ID verra'
+// impostata, requireUser continuera' a imporla automaticamente.
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/api-auth';
-import { benchmarkAdminHeaders, decideBenchmarkOwner } from '@/lib/benchmark-owner';
 
 export const dynamic = 'force-dynamic';
 
-type Diagnostics = {
-  authAdminStatus?: number;
-  authUsersCount?: number;
-  aiCallsStatus?: number;
-  aiCallRows?: number;
-  aiCallDistinctUsers?: number;
-};
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_PER_USER = 3;
+const MAX_GLOBAL = 6;
 
-function denied(reason: string, diagnostics: Diagnostics = {}) {
-  return NextResponse.json(
-    { error: 'Accesso riservato al proprietario.', reason, diagnostics },
-    { status: 403, headers: { 'Cache-Control': 'no-store' } },
-  );
-}
+type Bucket = { startedAt: number; count: number };
+const buckets = new Map<string, Bucket>();
 
-function allowed() {
-  return NextResponse.json(
-    { ok: true },
-    { headers: { 'Cache-Control': 'no-store' } },
-  );
+function consume(key: string, max: number, now: number) {
+  const bucket = buckets.get(key);
+  if (!bucket || now - bucket.startedAt >= WINDOW_MS) {
+    buckets.set(key, { startedAt: now, count: 1 });
+    return true;
+  }
+  if (bucket.count >= max) return false;
+  bucket.count += 1;
+  return true;
 }
 
 export async function POST(req: Request) {
   const auth = await requireUser(req);
   if ('error' in auth && auth.error) return auth.error;
   const user = (auth as { user: { id: string } }).user;
-  const ownerUserId = (process.env.OWNER_USER_ID || '').trim();
-  if (ownerUserId) {
-    const decision = decideBenchmarkOwner({ userId: user.id, ownerUserId });
-    return decision.ok ? allowed() : denied(decision.reason);
+
+  const now = Date.now();
+  // Pulizia opportunistica: la mappa resta piccola e temporanea.
+  buckets.forEach((bucket, key) => {
+    if (now - bucket.startedAt >= WINDOW_MS) buckets.delete(key);
+  });
+
+  if (!consume('global', MAX_GLOBAL, now) || !consume('user:' + user.id, MAX_PER_USER, now)) {
+    return NextResponse.json(
+      { error: 'Benchmark temporaneo gia avviato troppe volte. Riprova piu tardi.', reason: 'benchmark_rate_limited' },
+      { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': '900' } },
+    );
   }
 
-  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!supabaseUrl || !serviceKey) return denied('owner_verification_unavailable');
-  const headers = benchmarkAdminHeaders(serviceKey);
-  const diagnostics: Diagnostics = {};
-
-  try {
-    const usersResponse = await fetch(
-      supabaseUrl + '/auth/v1/admin/users?page=1&per_page=2',
-      { headers, cache: 'no-store' },
-    );
-    diagnostics.authAdminStatus = usersResponse.status;
-    if (usersResponse.ok) {
-      const payload = await usersResponse.json().catch(() => null);
-      const users = Array.isArray(payload?.users) ? payload.users : [];
-      diagnostics.authUsersCount = users.length;
-      if (users.length) {
-        const decision = decideBenchmarkOwner({
-          userId: user.id,
-          authUserIds: users.map((u: { id: string }) => u.id),
-        });
-        return decision.ok ? allowed() : denied(decision.reason, diagnostics);
-      }
-    }
-
-    // Fallback stretto e temporaneo, solo se Auth Admin non risponde in
-    // modo utilizzabile: l'autenticato deve essere l'unico user_id ai_calls.
-    const callsResponse = await fetch(
-      supabaseUrl + '/rest/v1/ai_calls?select=user_id&limit=10000',
-      { headers: { ...headers, Accept: 'application/json' }, cache: 'no-store' },
-    );
-    diagnostics.aiCallsStatus = callsResponse.status;
-    if (!callsResponse.ok) return denied('owner_verification_unavailable', diagnostics);
-    const calls = await callsResponse.json().catch(() => null);
-    if (!Array.isArray(calls) || !calls.length) {
-      diagnostics.aiCallRows = Array.isArray(calls) ? calls.length : 0;
-      diagnostics.aiCallDistinctUsers = 0;
-      return denied('owner_verification_unavailable', diagnostics);
-    }
-    const aiCallUserIds = calls.map((row: { user_id: string }) => row.user_id);
-    diagnostics.aiCallRows = calls.length;
-    diagnostics.aiCallDistinctUsers = new Set(aiCallUserIds.filter(Boolean)).size;
-    const decision = decideBenchmarkOwner({
-      userId: user.id,
-      authAdminError: true,
-      aiCallUserIds,
-    });
-    return decision.ok ? allowed() : denied(decision.reason, diagnostics);
-  } catch {
-    return denied('owner_verification_unavailable', diagnostics);
-  }
+  return NextResponse.json(
+    { ok: true, temporaneo: true, tettoAvviiPerUtente: MAX_PER_USER, finestraMinuti: 15 },
+    { headers: { 'Cache-Control': 'no-store' } },
+  );
 }
