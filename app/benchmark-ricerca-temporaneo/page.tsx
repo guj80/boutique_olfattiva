@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
-async function runBenchmark(token, onProgress) {
+async function runBenchmark(token, benchmark, onProgress) {
   const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   // 1) Catalogo reale leggero, paginato, ordinato per id (riproducibile).
@@ -124,7 +124,7 @@ async function runBenchmark(token, onProgress) {
       const r = await fetch('/api/identity', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ mode: 'manual', queryName: c.query }),
+        body: JSON.stringify({ mode: 'manual', queryName: c.query, scanId: benchmark.runId, benchmarkToken: benchmark.benchmarkToken }),
       });
       http = r.status;
       data = await r.json();
@@ -190,8 +190,13 @@ export default function BenchmarkRicercaTemporaneo() {
           setStato('Accesso riservato al proprietario (HTTP ' + verify.status + ').' + reason + diagnostics);
           return;
         }
+        const benchmark = await verify.json().catch(() => null);
+        if (!benchmark?.benchmarkToken || !benchmark?.runId) {
+          setStato('Benchmark non avviato: budget separato non emesso dal server.');
+          return;
+        }
         setStato('Benchmark in corso: scarico catalogo reale...');
-        const out = await runBenchmark(token, (done, total, cat) => {
+        const out = await runBenchmark(token, benchmark, (done, total, cat) => {
           setStato('Benchmark in corso: caso ' + done + '/' + total + ' (' + cat + ')');
         });
         setJson(JSON.stringify(out, null, 2));

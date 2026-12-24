@@ -1,8 +1,8 @@
 // Route TEMPORANEA benchmark ricerca reale (24 dic 2026).
 // La verifica proprietario server-side e' stata rimossa: la chiave server
-// configurata non puo' interrogare Auth Admin/ai_calls (403/401) e il
+// configurata non puo' interrogare Auth Admin (403/401) e il
 // benchmark non ne ha bisogno. Usa solo catalogo leggero leggibile da
-// autenticato via RLS e /api/identity autenticata con i suoi tetti.
+// autenticato via RLS e /api/identity autenticata con budget benchmark separato.
 // Nessun dato personale, nessun salvataggio scheda.
 // Rischio temporaneo dichiarato: qualsiasi sessione autenticata valida puo'
 // avviare il benchmark finche' questa route esiste; per questo ha un tetto
@@ -11,6 +11,7 @@
 // impostata, requireUser continuera' a imporla automaticamente.
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/api-auth';
+import { BENCHMARK_WEB_BUDGET, issueBenchmarkToken } from '@/lib/benchmark-token';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,8 +51,19 @@ export async function POST(req: Request) {
     );
   }
 
+  const runId = crypto.randomUUID();
+  const benchmarkToken = issueBenchmarkToken(user.id, runId);
+  if (!benchmarkToken) {
+    return NextResponse.json(
+      { error: 'Benchmark temporaneo non disponibile: budget separato non emettibile.', reason: 'benchmark_token_unavailable' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
   return NextResponse.json(
-    { ok: true, temporaneo: true, tettoAvviiPerUtente: MAX_PER_USER, finestraMinuti: 15 },
+    {
+      ok: true, temporaneo: true, tettoAvviiPerUtente: MAX_PER_USER, finestraMinuti: 15,
+      runId, benchmarkToken, budgetWebBenchmark: BENCHMARK_WEB_BUDGET,
+    },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

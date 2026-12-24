@@ -3,7 +3,8 @@ import { createClient } from '@supabase/supabase-js';
 import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { identifyPhoto, arbitratePhotoSpelling, type PhotoAttempt } from '@/lib/photo-identity';
 import { findCatalogCandidateResult } from '@/lib/catalog-candidates';
-import { checkAiBudget, logAiCall } from '@/lib/ai-ledger';
+import { BENCHMARK_WEB_KIND, checkAiBudget, logAiCall } from '@/lib/ai-ledger';
+import { verifyBenchmarkToken } from '@/lib/benchmark-token';
 import { parseAllowedLink } from '@/lib/source-policy';
 import { searchWebFallback } from '@/lib/web-fallback';
 import { extractRequestedConcentrationHint, canonicalConcentration } from '@/lib/perfume-resolver';
@@ -18,8 +19,17 @@ export async function POST(req:Request){
   const userId=(auth as any).user?.id||'utente';
   let body:any; try{body=await req.json();}catch{return NextResponse.json({error:'Richiesta non valida.'},{status:400});}
   const mode=body?.mode==='photo'||body?.imageBase64?'photo':body?.mode==='url'||body?.url?'url':'manual';
-  const scanId=typeof body?.scanId==='string'&&/^[0-9a-f-]{36}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
+  let scanId=typeof body?.scanId==='string'&&/^[0-9a-f-]{36}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
   const supabase=supabaseUserClient((auth as any).token);
+  // Benchmark temporaneo: solo token server firmato, legato a utente+run.
+  // Senza token valido resta il cap web di produzione; token presente ma
+  // invalido = 403, mai bypass silenzioso.
+  let benchmarkRun:{runId:string,budget:number}|null=null;
+  if(body?.benchmarkToken!==undefined){
+    const verified=verifyBenchmarkToken(body.benchmarkToken,userId);
+    if(!verified.ok||body?.mode!=='manual') return NextResponse.json({error:'Token benchmark non valido.'},{status:403});
+    benchmarkRun=verified; scanId=verified.runId;
+  }
   let identita:any=null, source:any={type:mode}, attempts:PhotoAttempt[]=[], ledger='nessuna chiamata IA';
 
   if(mode==='manual'){
@@ -80,12 +90,12 @@ export async function POST(req:Request){
     .some((c:any)=>c.nome.toLowerCase()===String(identita.nome_leggibile||'').toLowerCase());
   if(mode==='manual'&&(found.stato==='nessuno'||topScore<70||soloNomeOmonimi)){
     const query=[identita.brand_leggibile,identita.nome_leggibile].filter(Boolean).join(' ').trim();
-    const budget=await checkAiBudget(supabase,userId,scanId,{scope:'web'});
+    const budget=await checkAiBudget(supabase,userId,scanId,benchmarkRun?{scope:'benchmark',maxScanCalls:benchmarkRun.budget}:{scope:'web'});
     ledger=budget.ledger;
     if(budget.ok){
       const t0=Date.now();
       const web=await searchWebFallback(query,identita.brand_leggibile||query.split(' ')[0]||'');
-      await logAiCall(supabase,{userId,scanId,kind:'identity-web-fallback',role:'altro',reason:'fallback fuori catalogo ricerca a mano',provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':found.stato});
+      await logAiCall(supabase,{userId,scanId,kind:benchmarkRun?BENCHMARK_WEB_KIND:'identity-web-fallback',role:'altro',reason:benchmarkRun?'benchmark temporaneo budget separato':'fallback fuori catalogo ricerca a mano',provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':found.stato});
       if(web.candidati.length){
         const chiave=(c:any)=>`${String(c.brand).toLowerCase()}::${String(c.nome).toLowerCase()}::${String(c.concentrazione||'').toLowerCase()}`;
         const viste=new Set(found.candidati.map(chiave));
