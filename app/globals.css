@@ -74,13 +74,13 @@ body {
 .pedestal-surface {
   background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f6efe4 68%, #e6d9c6 100%);
   box-shadow:
-    0 20px 50px -12px color-mix(in srgb, var(--aura-1) 35%, transparent),
+    0 14px 34px -12px color-mix(in srgb, var(--aura-1) 22%, transparent),
     inset 0 2px 6px rgba(255, 255, 255, 0.8);
 }
 
 /* Ombra morbida tinta dall'aura */
 .aura-shadow {
-  box-shadow: 0 16px 40px -12px color-mix(in srgb, var(--aura-1) 28%, rgba(20, 13, 28, 0.7));
+  box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--aura-1) 17%, rgba(20, 13, 28, 0.7));
 }
 
 /* Skeleton con brillantezza d'aura */
@@ -100,6 +100,13 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .aura-skeleton { animation: none; background: #1e1428; }
+  .animate-fade-in { animation: none; }
+}
+
+/* Focus visibile coerente con la palette esistente */
+:focus-visible {
+  outline: 2px solid var(--aura-1);
+  outline-offset: 2px;
 }
 
 /* Grana sottile */
