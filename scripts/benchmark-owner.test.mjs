@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 let decide;
+let adminHeaders;
 before(async () => {
   const out = mkdtempSync(join(tmpdir(), 'benchmark-owner-'));
   execFileSync('npx', ['tsc', 'lib/benchmark-owner.ts', '--outDir', out,
@@ -14,6 +15,18 @@ before(async () => {
     '--esModuleInterop', '--skipLibCheck'], { stdio: 'pipe' });
   const mod = await import(pathToFileURL(join(out, 'benchmark-owner.js')).href);
   decide = mod.decideBenchmarkOwner;
+  adminHeaders = mod.benchmarkAdminHeaders;
+});
+
+test('secret key sb_secret_: solo apikey, mai Bearer non-JWT', () => {
+  assert.deepEqual(adminHeaders('sb_secret_example'), { apikey: 'sb_secret_example' });
+});
+
+test('legacy service_role JWT: apikey + Bearer', () => {
+  assert.deepEqual(adminHeaders('eyJ.example'), {
+    apikey: 'eyJ.example',
+    Authorization: 'Bearer eyJ.example',
+  });
 });
 
 test('owner env: proprietario passa, member no', () => {
