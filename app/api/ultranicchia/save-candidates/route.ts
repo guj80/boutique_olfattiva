@@ -1,6 +1,6 @@
 // app/api/ultranicchia/save-candidates/route.ts
 import { NextResponse } from 'next/server';
-import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { randomUUID } from 'crypto';
 import { foldPerfumeText, canonicalConcentration } from '@/lib/perfume-resolver';
 import { classifyCandidate, validateCandidateNotes } from '@/lib/potenziamenti.mjs';
@@ -35,7 +35,11 @@ export async function POST(req: Request) {
     const { brand, candidates, officialHost } = await req.json();
     const cleanBrand = text(brand);
     if (!cleanBrand || cleanBrand.length > 120 || !Array.isArray(candidates) || candidates.length === 0 || candidates.length > 200) return NextResponse.json({ error: 'Dati mancanti o non validi' }, { status: 400 });
-    const supabaseAdmin = supabaseAdminClient();
+    // Percorso autenticato RLS: la chiave server sb_secret_ non e' un JWT e
+    // il client Supabase la invia anche come Bearer, causando 401/403 reali.
+    // Staging/import/catalogo sono accessibili all'utente autenticato; la
+    // verifica duplicati resta fail-closed prima di ogni scrittura.
+    const supabase = supabaseUserClient((auth as any).token);
     const brandPattern = cleanBrand.replace(/[%_\\]/g, '\\$&');
     // Paginazione completa: PostgREST tronca a 1000 righe di default e un
     // duplicato oltre il taglio risulterebbe "assente" (fail-open).
@@ -50,9 +54,9 @@ export async function POST(req: Request) {
       return { data: rows, error: new Error('verifica duplicati oltre 100000 righe: nessuna scrittura') };
     };
     const [existingStaging, existingGlobal, existingCatalog] = await Promise.all([
-      fetchAll((from, to) => supabaseAdmin.from('profumi_staging').select('nome,concentrazione').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']).range(from, to)),
-      fetchAll((from, to) => supabaseAdmin.from('ultranicchia_import').select('nome,concentrazione').ilike('brand', brandPattern).range(from, to)),
-      fetchAll((from, to) => supabaseAdmin.from('perfumes').select('name,concentration,top_notes,middle_notes,base_notes').ilike('brand', brandPattern).range(from, to)),
+      fetchAll((from, to) => supabase.from('profumi_staging').select('nome,concentrazione').ilike('brand_canonico', brandPattern).in('stato', ['pending','ready','needs_review','approved']).range(from, to)),
+      fetchAll((from, to) => supabase.from('ultranicchia_import').select('nome,concentrazione').ilike('brand', brandPattern).range(from, to)),
+      fetchAll((from, to) => supabase.from('perfumes').select('name,concentration,top_notes,middle_notes,base_notes').ilike('brand', brandPattern).range(from, to)),
     ]);
     // Sconosciuto non e' assente: se la verifica duplicati fallisce, zero
     // scritture. Mai fail-open verso duplicati in staging.
@@ -74,7 +78,7 @@ export async function POST(req: Request) {
       .filter((id: number | null): id is number => id !== null)));
     const catalogById = new Map<number, any>();
     if (declaredIds.length) {
-      const { data, error } = await supabaseAdmin.from('perfumes').select('id,brand,name,concentration').in('id', declaredIds);
+      const { data, error } = await supabase.from('perfumes').select('id,brand,name,concentration').in('id', declaredIds);
       if (error) return NextResponse.json({ error: 'Verifica perfumes_id non riuscita: nessuna scrittura in staging.', dettaglio: error.message }, { status: 503 });
       for (const r of data || []) catalogById.set(Number(r.id), r);
     }
@@ -183,7 +187,7 @@ export async function POST(req: Request) {
       });
     }
     if (!rows.length) return NextResponse.json({ stagingId: null, salvati: 0, skipped }, { status: 422 });
-    const { data: inserted, error } = await supabaseAdmin.from('profumi_staging').insert(rows).select('id,nome');
+    const { data: inserted, error } = await supabase.from('profumi_staging').insert(rows).select('id,nome');
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ stagingId, salvati: rows.length, skipped, records: inserted || [] });
   } catch (e: any) { return NextResponse.json({ error: e?.message || 'Errore interno' }, { status: 500 }); }

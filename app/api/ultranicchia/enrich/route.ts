@@ -1,6 +1,6 @@
 // app/api/ultranicicchia/enrich/route.ts
 import { NextResponse } from 'next/server';
-import { requireUser, supabaseAdminClient } from '@/lib/api-auth';
+import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { enrichStagingPerfume } from '@/lib/ultranicchia-enrich';
 import { isQuarantined } from '@/lib/provenienza.mjs';
 
@@ -18,9 +18,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'stagingId mancante' }, { status: 400 });
     }
 
-    const supabaseAdmin = supabaseAdminClient();
+    // Percorso autenticato RLS: la chiave server sb_secret_ non e' un JWT e
+    // il client Supabase la invia anche come Bearer, causando 401/403 reali.
+    // Staging/import/catalogo sono accessibili all'utente autenticato; la
+    // verifica duplicati resta fail-closed prima di ogni scrittura.
+    const supabase = supabaseUserClient((auth as any).token);
 
-    const { data: record, error: fetchError } = await supabaseAdmin
+    const { data: record, error: fetchError } = await supabase
       .from('profumi_staging')
       .select('brand_canonico, nome, concentrazione, stato, note_testa, note_cuore, note_fondo, naso, famiglia_originale, fonte_dettagli')
       .eq('id', stagingId)
@@ -33,7 +37,7 @@ export async function POST(req: Request) {
     if (isQuarantined({ brand: record.brand_canonico, nome: record.nome })) return NextResponse.json({ error: 'Scheda in quarantena: nessuna correzione inventata.' }, { status: 422 });
     if (record.stato === 'approved') return NextResponse.json({ error: 'Scheda approvata: enrich non sovrascrive.' }, { status: 422 });
     const result = await enrichStagingPerfume(record.brand_canonico, record.nome, {
-      supabase: supabaseAdmin,
+      supabase: supabase,
       userId: (auth as any).user?.id || 'utente',
       scanId: crypto.randomUUID(),
       fonteDettagli: record.fonte_dettagli,
@@ -44,7 +48,7 @@ export async function POST(req: Request) {
     for (const k of ['note_testa','note_cuore','note_fondo','naso','famiglia_originale']) if (!payload[k] && (record as any)[k]) delete payload[k];
     if (Array.isArray(payload.fonte_dettagli) && Array.isArray(record.fonte_dettagli)) payload.fonte_dettagli = [...record.fonte_dettagli, ...payload.fonte_dettagli];
     if (result.status !== 'success' && record.note_testa && record.note_cuore && record.note_fondo) { delete payload.stato; delete payload.motivo_review; }
-    const { error: updateError } = await supabaseAdmin
+    const { error: updateError } = await supabase
       .from('profumi_staging')
       .update(payload)
       .eq('id', stagingId);
