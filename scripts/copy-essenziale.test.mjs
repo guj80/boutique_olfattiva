@@ -28,7 +28,7 @@ const messageFiles = [
   'lib/source-policy.ts',
   'lib/source-links.ts',
   'app/api/identity/route.ts',
-  'app/api/oracolo/route.ts',
+  'app/api/camilla/route.ts',
   'app/api/scout/route.ts',
   'lib/scout-logic.ts',
 ];
@@ -75,7 +75,7 @@ test('collezione/bozze/simili: stato breve, niente conteggi tecnici in faccia', 
   assert.ok(read('app/collezione/page.tsx').includes('entra in archivio'));
   assert.ok(read('app/collezione/page.tsx').includes('Scegli le creazioni da aggiungere.'));
   assert.ok(read('components/UltranicchiaDrafts.tsx').includes('Completa le note per approvare.'));
-  assert.ok(read('components/Oracolo.tsx').includes('Scrivi maison e nome.'));
+  assert.ok(read('components/Camilla.tsx').includes('Tutte le funzioni IA'));
   assert.ok(read('app/api/scout/route.ts').includes("non c'è un trittico completo"));
 });
 

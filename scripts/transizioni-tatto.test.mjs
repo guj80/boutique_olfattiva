@@ -6,7 +6,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const globals = read('../app/globals.css');
 const scanner = read('../app/scanner/page.tsx');
 const dock = read('../components/BottomDock.tsx');
-const oracolo = read('../components/Oracolo.tsx');
+const oracolo = read('../components/Camilla.tsx');
 const template = read('../app/template.tsx');
 const motion = read('../lib/motion.ts');
 
