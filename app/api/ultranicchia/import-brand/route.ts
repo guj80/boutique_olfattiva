@@ -109,14 +109,18 @@ export async function POST(req: Request) {
     // i risultati diventano fonti da leggere, non schede inventate.
     let fallbackUsed = false;
     let fallbackLimit: string | null = null;
+    let fallbackBlocked = false;
     if (!result?.candidates?.length) {
       if (!hasTavilyKey()) {
         fallbackLimit = 'Ricerca di altre fonti non configurata.';
       } else {
-        const userId = (auth as any).user?.id || 'utente';
+        const userId = (auth as any).user.id;
         const scanId = crypto.randomUUID();
-        const budget = await checkAiBudget(supabase, userId, scanId, { maxScanCalls: 1 });
+        const budget = await checkAiBudget(supabase, userId, scanId, {
+          scope: 'web', maxScanCalls: 1, kind: 'import-brand-source-search', provider: 'tavily',
+        });
         if (!budget.ok) {
+          fallbackBlocked = true;
           fallbackLimit = budget.reason || 'Tetto ricerca raggiunto.';
         } else {
           const t0 = Date.now();
@@ -129,6 +133,7 @@ export async function POST(req: Request) {
             reason: 'fallback multi-fonte import brand', provider: 'tavily', model: 'search',
             ms: Date.now() - t0, ok: Boolean(web?.results?.length),
             error: web?.results?.length ? null : 'nessuna fonte trovata',
+            reservationId: budget.reservationId || null,
           });
           const fallbackSources: SourceInput[] = [];
           const seenHosts = new Set(sources.map((s) => s.label));
@@ -156,6 +161,16 @@ export async function POST(req: Request) {
     }
 
     if (!result?.candidates?.length) {
+      // Ricerca bloccata dai tetti senza candidati: sconosciuto (429),
+      // mai "nessun profumo" come se fosse stato verificato.
+      if (fallbackBlocked) {
+        return NextResponse.json({
+          error: fallbackLimit || 'Tetto ricerca raggiunto.',
+          stato: 'sconosciuto', motivoStato: 'Non verificabile ora.',
+          candidates: [], excluded: result?.excluded || [], sources: result?.sources || [],
+          limits: [...(result?.limits || []), fallbackLimit].filter(Boolean), caps: result?.caps || {},
+        }, { status: 429 });
+      }
       return NextResponse.json({
         error: discoveryError || 'Nessun profumo leggibile. Aggiungi un link casa, negozio o collezione.',
         candidates: [], excluded: result?.excluded || [], sources: result?.sources || [],

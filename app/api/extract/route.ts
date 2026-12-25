@@ -367,7 +367,7 @@ const BROWSER_HEADERS: Record<string, string> = {
 async function fetchPageContext(
   rawUrl: string,
   ctx: { supabase: any; userId: string; scanId: string }
-): Promise<{ text: string }> {
+): Promise<{ text: string; budgetBlocked?: boolean; budgetReason?: string }> {
   const url = sanitizeProductUrl(rawUrl);
   if (/\.(jpe?g|png|webp|avif)(\?.*)?$/i.test(url)) return { text: '' };
 
@@ -392,7 +392,14 @@ async function fetchPageContext(
   }
 
   if (hasTavilyKey()) {
-    const budget = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, { maxScanCalls: 3 });
+    const budget = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
+      scope: 'web', maxScanCalls: 2, kind: 'extract-page', provider: 'tavily',
+    });
+    if (!budget.ok) {
+      // Bloccato dai tetti: sconosciuto, non "pagina assente/illeggibile".
+      // Jina condividerebbe lo stesso tetto web: inutile riprovare.
+      return { text: '', budgetBlocked: true, budgetReason: budget.reason };
+    }
     if (budget.ok) {
       const t0 = Date.now();
       const tavilyText = await tavilyExtract(url, 6500).catch(() => null);
@@ -401,13 +408,16 @@ async function fetchPageContext(
         reason: 'lettura diretta fallita', provider: 'tavily', model: 'extract',
         ms: Date.now() - t0, ok: Boolean(tavilyText),
         error: tavilyText ? null : 'lettura pagina fallita',
+        reservationId: budget.reservationId || null,
       });
       if (tavilyText && tavilyText.length > 120) return { text: tavilyText.slice(0, 6000) };
     }
   }
 
-  const budget = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, { maxScanCalls: 3 });
-  if (!budget.ok) return { text: '' };
+  const budget = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
+    scope: 'web', maxScanCalls: 2, kind: 'extract-page', provider: 'jina',
+  });
+  if (!budget.ok) return { text: '', budgetBlocked: true, budgetReason: budget.reason };
   const t0 = Date.now();
   const reader = await fetchTextSafe(
     `https://r.jina.ai/${url}`,
@@ -425,6 +435,7 @@ async function fetchPageContext(
     reason: 'lettura diretta e Tavily fallite', provider: 'jina', model: 'reader',
     ms: Date.now() - t0, ok: readerOk,
     error: readerOk ? null : 'lettura pagina fallita',
+    reservationId: budget.reservationId || null,
   });
   return { text: readerOk ? reader!.text : '' };
 }
@@ -683,18 +694,25 @@ export async function POST(req: Request) {
       const ctx = await withTimeout(
         fetchPageContext(urlInput, {
           supabase,
-          userId: (auth as any).user?.id || 'utente',
+          userId: (auth as any).user.id,
           scanId: extractScanId,
         }),
         14000
-      ).catch(() => ({ text: '' }));
+      ).catch(() => ({ text: '' } as { text: string; budgetBlocked?: boolean; budgetReason?: string }));
       pageText = ctx.text;
       // Senza testo fonte ci si ferma: catalogo diretto se esiste, altrimenti
       // nessuna scheda generata a memoria.
       if (!pageText) {
+        // Scheda catalogo gia' nota: vince sullo sconosciuto da tetti.
         if (dbRecord && dbSourceTable) {
           return NextResponse.json(
             buildDirectDbPayload(dbRecord, dbSourceTable, dbVariants, concentrationIn, { officialUrl })
+          );
+        }
+        if ((ctx as any).budgetBlocked) {
+          return NextResponse.json(
+            { error: (ctx as any).budgetReason || 'Tetto chiamate raggiunto.', stato: 'sconosciuto', motivoStato: 'Non verificabile ora.' },
+            { status: 429 }
           );
         }
         return fail(
@@ -731,6 +749,7 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
     let aiText = '';
     let modelUsed = 'ai';
     let budgetReason = '';
+    let aiReservationId: string | null = null;
     try {
       const res = await withTimeout(
         callGeminiWithFallback(parts, {
@@ -741,10 +760,11 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
           maxAttempts: 1,
           systemInstruction: SYSTEM_PROMPT,
           beforeAttempt: async () => {
-            const b = await checkAiBudget(supabase, (auth as any).user?.id || 'utente', extractScanId, {
-              maxScanCalls: 3,
+            const b = await checkAiBudget(supabase, (auth as any).user.id, extractScanId, {
+              scope: 'ai', maxScanCalls: 1, kind: 'extract', provider: 'gemini',
             });
             budgetReason = b.reason || '';
+            if (b.ok && b.reservationId) aiReservationId = b.reservationId;
             return b.ok;
           },
         }),
@@ -752,22 +772,30 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
       );
       aiText = res.text;
       modelUsed = res.modelUsed;
-      for (const a of res.attempts)
+      for (let i = 0; i < res.attempts.length; i++) { const a = res.attempts[i];
         await logAiCall(supabase, {
-          userId: (auth as any).user?.id || null, scanId: extractScanId, kind: 'extract',
+          userId: (auth as any).user.id, scanId: extractScanId, kind: 'extract',
           role: 'estrazione', reason: 'scheda da fonte ammessa', provider: a.provider,
           model: a.model, ms: a.latencyMs, ok: a.ok, error: a.error || null,
           inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+          reservationId: i === 0 ? aiReservationId : null,
         });
+      }
     } catch (aiErr: any) {
-      for (const a of aiErr?.attempts || [])
+      for (let i = 0; i < (aiErr?.attempts || []).length; i++) { const a = aiErr.attempts[i];
         await logAiCall(supabase, {
-          userId: (auth as any).user?.id || null, scanId: extractScanId, kind: 'extract',
+          userId: (auth as any).user.id, scanId: extractScanId, kind: 'extract',
           role: 'estrazione', reason: 'scheda da fonte ammessa', provider: a.provider,
           model: a.model, ms: a.latencyMs, ok: a.ok, error: a.error || null,
           inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+          reservationId: i === 0 ? aiReservationId : null,
         });
-      if (aiErr?.budgetBlocked) return fail(budgetReason || 'Tetto chiamate raggiunto.', 429);
+      }
+      if (aiErr?.budgetBlocked)
+        return NextResponse.json(
+          { error: budgetReason || 'Tetto chiamate raggiunto.', stato: 'sconosciuto', motivoStato: 'Non verificabile ora.' },
+          { status: 429 }
+        );
       if (dbRecord && dbSourceTable) {
         return NextResponse.json(
           buildDirectDbPayload(dbRecord, dbSourceTable, dbVariants, concentrationIn, { officialUrl })
