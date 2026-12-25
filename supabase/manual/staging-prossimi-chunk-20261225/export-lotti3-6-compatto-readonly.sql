@@ -109,10 +109,10 @@ controlli as (
 selezionati as (
   select *,
     case strato_pool
-      when 'standard' then case when rn<=2845 then 3 when rn<=5690 then 4
-                                when rn<=8534 then 5 else 6 end
-      when 'speciali_lunghi' then case when rn<=1326 then 3
-                                when rn<=2652 then 4 when rn<=3978 then 5
+      when 'standard' then case when rn<=2884 then 3 when rn<=5768 then 4
+                                when rn<=8652 then 5 else 6 end
+      when 'speciali_lunghi' then case when rn<=1287 then 3
+                                when rn<=2574 then 4 when rn<=3860 then 5
                                 else 6 end
       when 'alias_sensibili' then case when rn<=30 then 3 when rn<=60 then 4
                                 when rn<=90 then 5 else 6 end
@@ -125,21 +125,21 @@ selezionati as (
         or (rn>2398 and rn<=3198 and rn>2948))
          then 'sentinella' else strato_pool end as strato
   from numerato
-  where (strato_pool='standard' and rn<=11379)
-     or (strato_pool='speciali_lunghi' and rn<=5303)
+  where (strato_pool='standard' and rn<=11536)
+     or (strato_pool='speciali_lunghi' and rn<=5146)
      or (strato_pool='alias_sensibili' and rn<=120)
      or (strato_pool='senza_note_null' and rn<=3198)
 ),
 con_quote as (
   select *,
     case strato
-      when 'standard' then case lotto_num when 5 then 2844 else 2845 end
-      when 'speciali_lunghi' then case lotto_num when 6 then 1325 else 1326 end
+      when 'standard' then 2884
+      when 'speciali_lunghi' then case when lotto_num in (3,4) then 1287 else 1286 end
       when 'alias_sensibili' then 30
       when 'senza_note_null' then case when lotto_num in (3,4) then 549 else 550 end
       when 'sentinella' then 250 end as quota_attesa,
-    case strato_pool when 'standard' then 11379
-      when 'speciali_lunghi' then 5303 when 'alias_sensibili' then 120
+    case strato_pool when 'standard' then 11536
+      when 'speciali_lunghi' then 5146 when 'alias_sensibili' then 120
       when 'senza_note_null' then 25466 end as popolazione_attesa,
     case strato when 'standard' then 1 when 'speciali_lunghi' then 2
       when 'alias_sensibili' then 3 when 'senza_note_null' then 4

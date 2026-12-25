@@ -1,10 +1,10 @@
 -- Boutique prossimi lotti staging 4x5000 v1.7 ribilanciati: SOLA LETTURA.
 -- Nessuna promozione, mai update su public.perfumes.
 -- Esclusi cumulativi 17056 id: 7056 precedenti + 10000 regime 2x5000.
--- Quote/lotto ~ standard 2845, speciali_lunghi 1326, alias_sensibili 30
+-- Quote/lotto ~ standard 2884, speciali_lunghi 1286-1287, alias 30
 -- (residuo 120 diluito: da solo quarantena attesa ~11,7% > gate 5%),
 -- senza_note_null 549/550, sentinella 250. Identita' parziali attese 0.
--- Pool residui attesi: standard 11379, speciali 5303, alias 120,
+-- Pool residui attesi: standard 11536, speciali 5146, alias 120,
 -- senza 25466, identita 0; catalogo 59324. Diverso = STOP, non riempire.
 -- SELEZIONE lotto 3 di 4 (lotto3..lotto6). Esportare TUTTO con
 -- intestazioni come export-lotto3-5000.csv (5000 righe, gate_ok=true).
@@ -64,20 +64,20 @@ livelli as (
          else strato_pool end as strato
   from numerato
   where case
-      when strato_pool='standard' and rn > 0 and rn <= 2845 then true
-      when strato_pool='speciali_lunghi' and rn > 0 and rn <= 1326 then true
+      when strato_pool='standard' and rn > 0 and rn <= 2884 then true
+      when strato_pool='speciali_lunghi' and rn > 0 and rn <= 1287 then true
       when strato_pool='alias_sensibili' and rn > 0 and rn <= 30 then true
       when strato_pool='senza_note_null' and rn > 0 and rn <= 799 then true
       else false end
 ), con_quote as (
   select *,
-    case strato when 'standard' then 2845
-      when 'speciali_lunghi' then 1326
+    case strato when 'standard' then 2884
+      when 'speciali_lunghi' then 1287
       when 'alias_sensibili' then 30
       when 'senza_note_null' then 549
       when 'sentinella' then 250 end as quota_attesa,
-    case strato_pool when 'standard' then 11379
-      when 'speciali_lunghi' then 5303 when 'alias_sensibili' then 120
+    case strato_pool when 'standard' then 11536
+      when 'speciali_lunghi' then 5146 when 'alias_sensibili' then 120
       when 'senza_note_null' then 25466 end as popolazione_attesa,
     case strato when 'standard' then 1 when 'speciali_lunghi' then 2
       when 'alias_sensibili' then 3 when 'senza_note_null' then 4

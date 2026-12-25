@@ -1,3 +1,4 @@
+  select id, count(*) as n_termini, count(distinct livello) as livelli_pieni,
     bool_or(chiave in ('ambra','ash','cassia','cedro','currant','garofano',
                        'maple','marigold','muschio','pepe','pepper',
                        'peppercorn','peppercorns')) as alias_sensibile,
@@ -24,4 +25,3 @@
   from base
 ), numerato as (
   select *, count(*) over (partition by strato_pool) as popolazione_strato_pool,
-    row_number() over (partition by strato_pool

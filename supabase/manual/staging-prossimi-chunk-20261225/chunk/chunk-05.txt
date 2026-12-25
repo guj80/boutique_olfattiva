@@ -1,3 +1,4 @@
+    row_number() over (partition by strato_pool
       order by md5('boutique-prossimi4x5000-v17-20261225:'||id::text)) as rn
   from classificato c
   where not exists (select 1 from esclusi e where e.id=c.id)
@@ -25,8 +26,7 @@ controlli as (
 selezionati as (
   select *,
     case strato_pool
-      when 'standard' then case when rn<=2845 then 3 when rn<=5690 then 4
-                                when rn<=8534 then 5 else 6 end
-      when 'speciali_lunghi' then case when rn<=1326 then 3
-                                when rn<=2652 then 4 when rn<=3978 then 5
-                                else 6 end
+      when 'standard' then case when rn<=2884 then 3 when rn<=5768 then 4
+                                when rn<=8652 then 5 else 6 end
+      when 'speciali_lunghi' then case when rn<=1287 then 3
+                                when rn<=2574 then 4 when rn<=3860 then 5

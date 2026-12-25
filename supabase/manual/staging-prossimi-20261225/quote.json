@@ -6,8 +6,8 @@
     "tassonomia": "1.7.0-2026-12-25"
   },
   "pool_residui_attesi": {
-    "standard": 11379,
-    "speciali_lunghi": 5303,
+    "standard": 11536,
+    "speciali_lunghi": 5146,
     "alias_sensibili": 120,
     "senza_note_null": 25466,
     "identita_ambigue_parziali": 0
@@ -16,8 +16,8 @@
     {
       "lotto": "lotto3-5000-v17-20261225",
       "quote": {
-        "standard": 2845,
-        "speciali_lunghi": 1326,
+        "standard": 2884,
+        "speciali_lunghi": 1287,
         "alias_sensibili": 30,
         "senza_note_null": 549,
         "sentinella": 250
@@ -28,8 +28,8 @@
     {
       "lotto": "lotto4-5000-v17-20261225",
       "quote": {
-        "standard": 2845,
-        "speciali_lunghi": 1326,
+        "standard": 2884,
+        "speciali_lunghi": 1287,
         "alias_sensibili": 30,
         "senza_note_null": 549,
         "sentinella": 250
@@ -40,8 +40,8 @@
     {
       "lotto": "lotto5-5000-v17-20261225",
       "quote": {
-        "standard": 2844,
-        "speciali_lunghi": 1326,
+        "standard": 2884,
+        "speciali_lunghi": 1286,
         "alias_sensibili": 30,
         "senza_note_null": 550,
         "sentinella": 250
@@ -52,8 +52,8 @@
     {
       "lotto": "lotto6-5000-v17-20261225",
       "quote": {
-        "standard": 2845,
-        "speciali_lunghi": 1325,
+        "standard": 2884,
+        "speciali_lunghi": 1286,
         "alias_sensibili": 30,
         "senza_note_null": 550,
         "sentinella": 250

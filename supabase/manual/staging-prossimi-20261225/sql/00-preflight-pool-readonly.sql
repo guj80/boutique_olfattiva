@@ -1,10 +1,10 @@
 -- Boutique prossimi lotti staging 4x5000 v1.7 ribilanciati: SOLA LETTURA.
 -- Nessuna promozione, mai update su public.perfumes.
 -- Esclusi cumulativi 17056 id: 7056 precedenti + 10000 regime 2x5000.
--- Quote/lotto ~ standard 2845, speciali_lunghi 1326, alias_sensibili 30
+-- Quote/lotto ~ standard 2884, speciali_lunghi 1286-1287, alias 30
 -- (residuo 120 diluito: da solo quarantena attesa ~11,7% > gate 5%),
 -- senza_note_null 549/550, sentinella 250. Identita' parziali attese 0.
--- Pool residui attesi: standard 11379, speciali 5303, alias 120,
+-- Pool residui attesi: standard 11536, speciali 5146, alias 120,
 -- senza 25466, identita 0; catalogo 59324. Diverso = STOP, non riempire.
 -- PREFLIGHT: atteso gate_pool_ok=true su OGNI riga e gate_staging_ok=true.
 -- staging atteso 16700 righe/id, tutti dentro gli esclusi 17056
@@ -59,7 +59,7 @@ livelli as (
   where not exists (select 1 from esclusi e where e.id=c.id)
 ),
 attesi(strato_pool, popolazione_attesa) as (values
-  ('standard',11379),('speciali_lunghi',5303),('alias_sensibili',120),
+  ('standard',11536),('speciali_lunghi',5146),('alias_sensibili',120),
   ('senza_note_null',25466),('identita_ambigue_parziali',0)
 ), reali as (
   select strato_pool, max(popolazione_strato_pool) as popolazione,

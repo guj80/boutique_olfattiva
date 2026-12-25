@@ -23,4 +23,3 @@ livelli as (
        lateral regexp_split_to_table(coalesce(testo,''), E'[,;|•·\n\r]') as grezzo
   where btrim(grezzo, E' \t\r\n.') <> ''
 ), per_profumo as (
-  select id, count(*) as n_termini, count(distinct livello) as livelli_pieni,

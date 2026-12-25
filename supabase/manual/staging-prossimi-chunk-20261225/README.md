@@ -3,7 +3,7 @@
 ## Verdetto
 
 **Via scelta: chunk SQL nell'editor Supabase già autenticato del browser.**
-Un solo SQL sola lettura da 9.488 caratteri, diviso in 7 chunk da
+Un solo SQL sola lettura da circa 9.500 caratteri, diviso in 7 chunk da
 ~1.300–1.400 caratteri da digitare in sequenza. Esporta in un colpo solo
 i 4 lotti (20.000 righe) con `gate_ok` su ogni riga. Nessun segreto,
 nessuna scrittura, nessun import, nessuna promozione, Luca non serve.
@@ -27,7 +27,7 @@ ricostruiti, atteso `559395e45b8f61eee8ae1e0d38d387c3` (calcolato dal CSV
 del pacchetto), più hash del campione `4d74665c3b6615c671da1a6092b7d32b`,
 conteggi staging 16.700/16.700, campione 356/356, overlap 0, esclusi
 17.056, catalogo 59.324, identità residue 0, popolazioni pool esatte
-(11.379/5.303/120/25.466), quote esatte per lotto/strato, 5.000/lotto,
+(11.536/5.146/120/25.466), quote esatte per lotto/strato, 5.000/lotto,
 20.000 totali. Qualsiasi errore di digitazione in ID o logica →
 sintassi rotta o `gate_ok=false` → STOP, niente import.
 
@@ -91,3 +91,14 @@ dopo `order by`: serve avvolgere; in quel caso fermarsi e rigenerare
   reale.
 - Preflight staging del pacchetto (lotti esistenti, note mai null) già
   verificato dal browser; qui il gate ricontrolla conteggi/hash/pool.
+
+## Correzione pool 25 dic sera (gate STOP reale)
+
+Prima esecuzione reale: 19.843/20.000 righe, gate_ok=false, pool
+standard reale 11.536 (+157 sugli 11.379 attesi) e selezione corta
+di 157: pool speciali_lunghi reale 5.146 (-157), alias 120 e
+senza_note_null 25.466 invariati, residuo totale 42.268 invariato.
+Quote rigenerate: standard 2.884/lotto, speciali 1.287/1.287/1.286/
+1.286, alias 30/lotto, senza+sentinella 799/799/800/800. Gate esatto
+invariato: popolazioni/quote diverse dagli attesi = gate_ok=false,
+STOP, nessun CSV/import. Chunk rigenerati da questo SQL.

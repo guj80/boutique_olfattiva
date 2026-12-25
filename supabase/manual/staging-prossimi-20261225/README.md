@@ -21,8 +21,8 @@ somma 42.268 = 59.324 − 17.056):
 
 | pool | residuo atteso | consumato dai 4 lotti | dopo |
 |---|---|---|---|
-| standard | 11.379 | 11.379 | 0 |
-| speciali_lunghi | 5.303 | 5.303 | 0 |
+| standard | 11.536 | 11.536 | 0 |
+| speciali_lunghi | 5.146 | 5.146 | 0 |
 | alias_sensibili | 120 | 120 | 0 |
 | senza_note_null | 25.466 | 3.198 (2.198 + 1.000 sentinella) | 22.268 |
 | identita_ambigue_parziali | **0** | 0 | 0 |
@@ -54,10 +54,10 @@ solo completezza/sentinella).
 
 | lotto | standard | speciali | alias | senza | sentinella |
 |---|---|---|---|---|---|
-| lotto3-5000-v17-20261225 | 2.845 | 1.326 | 30 | 549 | 250 |
-| lotto4-5000-v17-20261225 | 2.845 | 1.326 | 30 | 549 | 250 |
-| lotto5-5000-v17-20261225 | 2.844 | 1.326 | 30 | 550 | 250 |
-| lotto6-5000-v17-20261225 | 2.845 | 1.325 | 30 | 550 | 250 |
+| lotto3-5000-v17-20261225 | 2.884 | 1.287 | 30 | 549 | 250 |
+| lotto4-5000-v17-20261225 | 2.884 | 1.287 | 30 | 549 | 250 |
+| lotto5-5000-v17-20261225 | 2.884 | 1.286 | 30 | 550 | 250 |
+| lotto6-5000-v17-20261225 | 2.884 | 1.286 | 30 | 550 | 250 |
 
 Disgiunti per costruzione: seed `boutique-prossimi4x5000-v17-20261225`,
 `rn` deterministico per pool dopo gli esclusi 17.056, blocchi rn contigui
@@ -68,7 +68,7 @@ popolazioni e il preflight deve fermare.
 ## Ordine di esecuzione (parent/browser autenticato + locale)
 
 1. `sql/00-preflight-pool-readonly.sql` — atteso `gate_pool_ok=true` su
-   tutte le righe pool (11.379/5.303/120/25.466/0, catalogo 59.324) e
+   tutte le righe pool (11.536/5.146/120/25.466/0, catalogo 59.324) e
    `gate_staging_ok=true` (staging 16.700 righe/id, 0 fuori esclusi).
    Diverso = **STOP**, riferire i numeri, rigenerare il pacchetto.
 2. `sql/01..04-selezione-lottoN-5000-readonly.sql` — export con
@@ -126,3 +126,10 @@ La fixture prova gli strumenti, non il catalogo.
 `genera-pacchetto.py` rigenera esclusi, `quote.json` e SQL in modo
 deterministico dalle fonti reali regime.
 SQL leggeri 25 dic sera: gli stessi 17.056 esclusi sono codificati come bitmask base64 (`get_bit`, bit=perfume_id, equivalenza verificata localmente); file 00–05 da 13–25 KB, incollabili in Supabase. Quote/seed/gate invariati.
+
+## Correzione pool 25 dic sera
+
+Export reale gate STOP: 19.843/20.000, standard reale 11.536 (+157),
+speciali reali 5.146 (-157), alias 120, senza 25.466, residuo 42.268.
+Quote rigenerate (standard 2.884/lotto; speciali 1.287/1.287/1.286/1.286;
+alias 30; senza+sentinella 799/799/800/800), gate esatto invariato.

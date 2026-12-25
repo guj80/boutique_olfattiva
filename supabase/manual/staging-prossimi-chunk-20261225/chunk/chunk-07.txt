@@ -1,3 +1,4 @@
+      when 'senza_note_null' then 25466 end as popolazione_attesa,
     case strato when 'standard' then 1 when 'speciali_lunghi' then 2
       when 'alias_sensibili' then 3 when 'senza_note_null' then 4
       when 'sentinella' then 5 end as quota_ord,

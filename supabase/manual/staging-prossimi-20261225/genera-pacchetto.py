@@ -11,9 +11,13 @@ Esclusi cumulativi nuovi = 7.056 precedenti + 10.000 regime 2x5000
 Residuo atteso 42.268 = 59.324-17.056, dai pool dell'export regime
 (17.129/7.303/870/26.966 dopo i 7.056) meno le quote regime consumate:
 standard 11.379, speciali_lunghi 5.303, alias_sensibili 120,
-senza_note_null 25.466, identita_ambigue_parziali 0 (le popolazioni
-regime sommano gia' a tutto il residuo: nessun residuo identita'
-sotto la stessa classificazione; >0 al preflight = STOP, non riempire).
+senza_note_null 25.466, identita_ambigue_parziali 0.
+CORREZIONE 25 dic sera, export reale gate STOP: righe 19.843/20.000,
+pool standard reale 11.536 (+157) e selezione corta di 157: il pool
+speciali_lunghi reale e' quindi 5.146 (-157), alias 120 e
+senza_note_null 25.466 invariati, somma residuo 42.268 invariata.
+Quote rigenerate su questi pool reali; gate esatto resta giudice:
+popolazioni diverse = gate_ok=false, STOP, nessuna importazione.
 
 Ribilanciamento: i 4 lotti esauriscono standard+speciali+alias.
 Alias residuo 120 NON come micro-lotto autonomo: nel regime il suo
@@ -38,16 +42,16 @@ STAGING_PRIMA = 16700
 
 # quote strato per lotto; senza_pool = senza_note_null + sentinella
 LOTTI = [
-    {"n": 3, "standard": 2845, "speciali_lunghi": 1326, "alias_sensibili": 30,
+    {"n": 3, "standard": 2884, "speciali_lunghi": 1287, "alias_sensibili": 30,
      "senza_note_null": 549, "sentinella": 250},
-    {"n": 4, "standard": 2845, "speciali_lunghi": 1326, "alias_sensibili": 30,
+    {"n": 4, "standard": 2884, "speciali_lunghi": 1287, "alias_sensibili": 30,
      "senza_note_null": 549, "sentinella": 250},
-    {"n": 5, "standard": 2844, "speciali_lunghi": 1326, "alias_sensibili": 30,
+    {"n": 5, "standard": 2884, "speciali_lunghi": 1286, "alias_sensibili": 30,
      "senza_note_null": 550, "sentinella": 250},
-    {"n": 6, "standard": 2845, "speciali_lunghi": 1325, "alias_sensibili": 30,
+    {"n": 6, "standard": 2884, "speciali_lunghi": 1286, "alias_sensibili": 30,
      "senza_note_null": 550, "sentinella": 250},
 ]
-POOL_ATTESI = {"standard": 11379, "speciali_lunghi": 5303,
+POOL_ATTESI = {"standard": 11536, "speciali_lunghi": 5146,
                "alias_sensibili": 120, "senza_note_null": 25466,
                "identita_ambigue_parziali": 0}
 
@@ -171,7 +175,7 @@ def main():
          ).write_text(sql, encoding="utf-8")
         for pool in offset:
             offset[pool] += qp[pool]
-    assert offset == {"standard": 11379, "speciali_lunghi": 5303,
+    assert offset == {"standard": 11536, "speciali_lunghi": 5146,
                       "alias_sensibili": 120, "senza_note_null": 3198}, offset
 
     (HERE / "sql/05-verifica-staging-prossimi-readonly.sql").write_text(
@@ -235,10 +239,10 @@ livelli as (
 INTESTAZIONE = """-- Boutique prossimi lotti staging 4x5000 v1.7 ribilanciati: SOLA LETTURA.
 -- Nessuna promozione, mai update su public.perfumes.
 -- Esclusi cumulativi 17056 id: 7056 precedenti + 10000 regime 2x5000.
--- Quote/lotto ~ standard 2845, speciali_lunghi 1326, alias_sensibili 30
+-- Quote/lotto ~ standard 2884, speciali_lunghi 1286-1287, alias 30
 -- (residuo 120 diluito: da solo quarantena attesa ~11,7% > gate 5%),
 -- senza_note_null 549/550, sentinella 250. Identita' parziali attese 0.
--- Pool residui attesi: standard 11379, speciali 5303, alias 120,
+-- Pool residui attesi: standard 11536, speciali 5146, alias 120,
 -- senza 25466, identita 0; catalogo 59324. Diverso = STOP, non riempire.
 """
 
@@ -249,7 +253,7 @@ PREFLIGHT = INTESTAZIONE + """-- PREFLIGHT: atteso gate_pool_ok=true su OGNI rig
 begin transaction read only;
 with __CTE__,
 attesi(strato_pool, popolazione_attesa) as (values
-  ('standard',11379),('speciali_lunghi',5303),('alias_sensibili',120),
+  ('standard',11536),('speciali_lunghi',5146),('alias_sensibili',120),
   ('senza_note_null',25466),('identita_ambigue_parziali',0)
 ), reali as (
   select strato_pool, max(popolazione_strato_pool) as popolazione,
@@ -300,8 +304,8 @@ __BLOCCHI__
       when 'alias_sensibili' then __Q_ALIAS__
       when 'senza_note_null' then __Q_SENZA__
       when 'sentinella' then __Q_SENTINELLA__ end as quota_attesa,
-    case strato_pool when 'standard' then 11379
-      when 'speciali_lunghi' then 5303 when 'alias_sensibili' then 120
+    case strato_pool when 'standard' then 11536
+      when 'speciali_lunghi' then 5146 when 'alias_sensibili' then 120
       when 'senza_note_null' then 25466 end as popolazione_attesa,
     case strato when 'standard' then 1 when 'speciali_lunghi' then 2
       when 'alias_sensibili' then 3 when 'senza_note_null' then 4
