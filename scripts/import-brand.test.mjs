@@ -10,9 +10,9 @@ test('esclude set, campioni, tester, refill, candele e oli separati', () => {
 test('piramide dichiarata resta piramide, note lineari restano lineari', () => {
   const a = parseProductPage('<h1>Voluptuous Oud</h1><p>Extrait de parfum</p><h2>Description</h2><p>Pyramid:</p><p>Bergamot, Green Mandarin</p><p>Plum, Heliotropin</p><p>Oud, Leather, Vetiver</p>', 'https://francescabianchiperfumes.com/product/voluptuous-oud/', 'Francesca Bianchi');
   assert.equal(a.concentrazione, 'Extrait de Parfum');
-  assert.match(a.note_testa, /Bergamot/); assert.match(a.note_fondo, /Oud/); assert.equal(a.note, null);
+  assert.match(a.note_testa, /Bergamotto/); assert.match(a.note_fondo, /Oud/); assert.match(a.note_originali.testa, /Bergamot/); assert.equal(a.note, null);
   const b = parseProductPage('<h1>Sticky Fingers</h1><p>Notes: Coriander, cinnamon, iris butter, patchouli.</p><p>This is an extrait de parfum.</p>', 'https://francescabianchiperfumes.com/product/sticky-fingers/', 'Francesca Bianchi');
-  assert.match(b.note, /Coriander/); assert.equal(b.note_testa, null);
+  assert.match(b.note, /Coriandolo/); assert.match(b.note_originali.lineari, /Coriander/); assert.equal(b.note_testa, null);
 });
 
 test('concentrazioni stesso nome restano distinte, duplicato esatto no', () => {

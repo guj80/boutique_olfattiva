@@ -7,7 +7,7 @@ import { apiFetch } from '@/lib/api-fetch';
 import { useAura } from '@/components/AuraProvider';
 import { useToast } from '@/components/Toast';
 
-type BrandCandidate = { nome: string; concentrazione: string | null; selected: boolean; fonte_url?: string | null; officialHost?: string | null; sourceHost?: string | null; sourceType?: string; sourceLabel?: string; fonti?: Array<{url:string;host?:string;tipo?:string;label?:string}>; conflitti?: string[]; evidenza?: string; identityOnly?: boolean; note?: string | null; note_testa?: string | null; note_cuore?: string | null; note_fondo?: string | null; perfumes_id?: number };
+type BrandCandidate = { nome: string; concentrazione: string | null; selected: boolean; fonte_url?: string | null; officialHost?: string | null; sourceHost?: string | null; sourceType?: string; sourceLabel?: string; fonti?: Array<{url:string;host?:string;tipo?:string;label?:string}>; conflitti?: string[]; evidenza?: string; identityOnly?: boolean; note?: string | null; note_testa?: string | null; note_cuore?: string | null; note_fondo?: string | null; note_originali?: {testa:string|null;cuore:string|null;fondo:string|null;lineari:string|null}; noteStato?: string; perfumes_id?: number };
 
 type SavedRecord = {
   id: string;
@@ -328,6 +328,19 @@ export default function UltranicchiaImporter({
                   )}
                   <span className="flex-1">
                     <span className="block text-sm text-[#F6EFE4]">{c.nome}</span>
+                    {(c.note_testa||c.note_cuore||c.note_fondo||c.note) ? (
+                      <span className="block text-[12px] leading-relaxed text-[#F6EFE4]">
+                        {c.note_testa&&<span className="block">Testa: {c.note_testa}</span>}
+                        {c.note_cuore&&<span className="block">Cuore: {c.note_cuore}</span>}
+                        {c.note_fondo&&<span className="block">Fondo: {c.note_fondo}</span>}
+                        {c.note&&<span className="block">Note: {c.note}</span>}
+                        {(c.note_originali?.testa||c.note_originali?.cuore||c.note_originali?.fondo||c.note_originali?.lineari)&&(
+                          <span className="block text-[11px] text-[#B8A9C9]/80">Originale: {[c.note_originali?.testa,c.note_originali?.cuore,c.note_originali?.fondo,c.note_originali?.lineari].filter(Boolean).join(' · ')}</span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="block text-[12px] font-semibold text-amber-200">Note mancanti — da verificare</span>
+                    )}
                     <span className="block text-[11px] text-[#B8A9C9]">{c.identityOnly ? 'Da completare' : 'Note dichiarate'} · {c.sourceType === 'casa' ? 'Casa' : c.sourceType === 'rivenditore' ? 'Negozio' : c.sourceType === 'riferimento' ? 'Riferimento' : 'Fonte da verificare'}{c.sourceHost || c.officialHost ? ` · ${c.sourceHost || c.officialHost}` : ''}{c.fonti && c.fonti.length > 1 ? ` · ${c.fonti.length} fonti` : ''}{c.conflitti?.length ? ' · Da confermare' : ''}</span>
                   </span>
                   {c.concentrazione && (

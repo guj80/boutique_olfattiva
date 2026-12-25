@@ -3,13 +3,18 @@
 // web SOLO su domini ammessi: casa nota e rivenditori autorizzati prima;
 // Fragrantica/Parfumo solo come riferimento personale dichiarato, in
 // quarantena diritti. Nessuna IA generativa: parsing deterministico di
-// titolo/slug, provenienza per candidato, conferma umana. La chiamata web
+// titolo/slug e delle note dichiarate in pagina casa/rivenditore (tradotte
+// e armonizzate in italiano, originale in differenze), provenienza per
+// candidato, conferma umana. Candidato senza note = dichiarato mancante,
+// mai scheda vuota presentata utile. La chiamata web
 // (Tavily) passa dai tetti ai_calls nel chiamante e viene dichiarata:
 // non è "zero IA" e non va presentata come tale.
 import { foldPerfumeText, extractSearchTokens, concentrationBucket, extractRequestedConcentrationHint, canonicalConcentration } from './perfume-resolver';
 import { tokenMatch, type CatalogCandidate } from './catalog-candidates';
 import { parseAllowedLink, RETAILER_HOSTS, officialHostForBrand } from './source-policy';
 import { tavilySearch, hasTavilyKey, type WebSearchResult } from './web-search';
+import { fetchDeclaredPage } from './import-fetch';
+import { applyCandidateNotes, type NoteOriginali } from './note-parser.mjs';
 
 export type WebSourceType = 'casa' | 'rivenditore' | 'riferimento-personale';
 export interface WebCandidate extends Omit<CatalogCandidate, 'source'> {
@@ -17,6 +22,15 @@ export interface WebCandidate extends Omit<CatalogCandidate, 'source'> {
   sourceType: WebSourceType;
   url: string;
   host: string;
+  /** Note italiane armonizzate dalla pagina fonte, prima della conferma. */
+  note_testa?: string | null;
+  note_cuore?: string | null;
+  note_fondo?: string | null;
+  /** Note lineari senza livelli dichiarati: restano lineari. */
+  note?: string | null;
+  note_originali?: NoteOriginali;
+  noteStato?: 'verificate' | 'mancanti';
+  noteFonte?: { host: string; tipo: string };
 }
 
 const REFERENCE_HOSTS = ['fragrantica.com', 'parfumo.com'];
@@ -308,7 +322,11 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
           : `fuori catalogo, riferimento personale dichiarato ${host} (non ufficiale)`,
       differenze: sourceType === 'riferimento-personale'
         ? ['fonte non ufficiale: scheda provvisoria needs_review, diritti in quarantena, note non copiate']
-        : ['non nel DB: conferma tu, scheda dalla pagina fonte'],
+        : ['non nel DB: conferma tu, note dalla pagina fonte'],
+      note_testa: null, note_cuore: null, note_fondo: null, note: null,
+      note_originali: { testa: null, cuore: null, fondo: null, lineari: null },
+      noteStato: 'mancanti',
+      noteFonte: { host, tipo: sourceType },
       brandDalCatalogo: false, conflittoConcentrazione: false,
     });
   }
@@ -361,11 +379,30 @@ export async function searchWebFallback(query: string, brandHint: string): Promi
     maxResults: 10, includeDomains: webFallbackDomains(brandHint), timeoutMs: 7000,
   });
   if (!res) return { candidati: [], chiamateWeb: 1, motivo: 'Ricerca web fuori catalogo senza risultati ammessi.' };
-  const candidati = webResultsToCandidates(res.results, query);
+  const candidati = await enrichWebCandidates(webResultsToCandidates(res.results, query));
   return {
     candidati, chiamateWeb: 1,
     motivo: candidati.length
       ? 'Non nel DB: ipotesi fuori catalogo con provenienza, conferma tua.'
       : 'Ricerca web fuori catalogo senza identità verificabile.',
   };
+}
+
+/**
+ * Ogni candidato casa/rivenditore viene arricchito PRIMA della conferma
+ * leggendo la pagina ammessa (fetchDeclaredPage, SSRF esistente) e
+ * parsando le note dichiarate. Riferimento personale: pagina non letta
+ * per le note, mancanti dichiarate. Fetch fallito = mancanti, mai
+ * note inventate o scheda vuota presentata utile.
+ */
+export async function enrichWebCandidates(candidati: WebCandidate[]): Promise<WebCandidate[]> {
+  return Promise.all(candidati.map(async (c) => {
+    if (c.sourceType === 'riferimento-personale') return applyCandidateNotes(c, null);
+    try {
+      const page = await fetchDeclaredPage(c.url, c.host, 6000);
+      return applyCandidateNotes(c, page.ok ? page.text : null);
+    } catch {
+      return applyCandidateNotes(c, null);
+    }
+  }));
 }
