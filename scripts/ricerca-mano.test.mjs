@@ -435,7 +435,7 @@ test('finale: solo nome, extrait senza maison e campione 2ml esclusi', () => {
 test('finale: Byredo Havana Tonka campaign esclusa, identità pulita resta', () => {
   const c = webToCandidates([
     wr('https://www.byredo.com/products/havana-tonka'),
-    wr('https://www.byredo.com/products/havana-tonka-campaign'),
+    wr('https://www.byredo.com/eu_en/havana-tonka-campaign'),
     wr('https://www.luckyscent.com/product/byredo-havana-tonka-campaign'),
   ], 'Byredo Havana Tonka');
   assert.equal(c.length, 1, JSON.stringify(c));
