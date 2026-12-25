@@ -169,10 +169,10 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     const resultTokens = new Set(foldPerfumeText(`${r.url} ${r.title || ''}`).split(' ').filter(Boolean));
     const queryAsksSample = queryTokens.some((t) => SAMPLE_TOKENS.has(t) || t === '2ml');
     const queryAsksCampaign = queryTokens.some((t) => CAMPAIGN_TOKENS.has(t));
-    const isSample = [...resultTokens].some((t) => SAMPLE_TOKENS.has(t) || t === '2ml' || t === '1ml')
+    const isSample = Array.from(resultTokens).some((t) => SAMPLE_TOKENS.has(t) || t === '2ml' || t === '1ml')
       || /\b(?:1[.,]5|2)\s*ml\b/.test(`${r.url} ${r.title || ''}`.toLowerCase().replace(/[-_]/g, ' '));
     if (isSample && !queryAsksSample) continue;
-    if ([...resultTokens].some((t) => CAMPAIGN_TOKENS.has(t)) && !queryAsksCampaign) continue;
+    if (Array.from(resultTokens).some((t) => CAMPAIGN_TOKENS.has(t)) && !queryAsksCampaign) continue;
     const allowed = parseAllowedLink(r.url);
     const reference = allowed.ok ? null : parseReferenceSlug(r.url);
     let brand = '', nome = '', sourceType: WebSourceType;
