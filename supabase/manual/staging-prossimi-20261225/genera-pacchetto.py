@@ -24,6 +24,7 @@ Dopo i 4 lotti restano attesi 22.268 solo senza_note: decisione
 separata, nessun lotto vuoto automatico. Import solo in
 public.boutique_note_staging, mai update su public.perfumes.
 """
+import base64
 import csv
 import json
 from pathlib import Path
@@ -61,11 +62,6 @@ def quote_pool(lotto):
             "alias_sensibili": lotto["alias_sensibili"],
             "senza_note_null": lotto["senza_note_null"] + lotto["sentinella"]}
 
-
-def compatta(ids, per_riga=20):
-    righe = [", ".join(str(i) for i in ids[k:k + per_riga])
-             for k in range(0, len(ids), per_riga)]
-    return ",\n      ".join(righe)
 
 
 def main():
@@ -137,11 +133,19 @@ def main():
     (HERE / "quote.json").write_text(
         json.dumps(piano, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    lista = compatta(esclusi)
-    cte = CTE.replace("__ESCLUSI__", lista).replace("__SEED__", SEED)
+    # Bitmask compatta (bit = perfume_id): stessi 17056 esclusi, SQL
+    # incollabile nell'editor Supabase (~12 KB invece di 126-368 KB).
+    bitmask = bytearray((CATALOGO + 8) // 8)
+    for i in esclusi:
+        bitmask[i // 8] |= 1 << (7 - i % 8)
+    esclusi_sql = ("select g as id from generate_series(1,59324) as g "
+                   "where get_bit(decode('" +
+                   base64.b64encode(bytes(bitmask)).decode() +
+                   "','base64'), g)=1")
+    cte = CTE.replace("__ESCLUSI_SQL__", esclusi_sql).replace("__SEED__", SEED)
     (HERE / "sql").mkdir(exist_ok=True)
     (HERE / "sql/00-preflight-pool-readonly.sql").write_text(
-        PREFLIGHT.replace("__CTE__", cte).replace("__ESCLUSI__", lista),
+        PREFLIGHT.replace("__CTE__", cte).replace("__ESCLUSI_SQL__", esclusi_sql),
         encoding="utf-8")
 
     offset = {p: 0 for p in quote_pool(LOTTI[0])}
@@ -170,12 +174,8 @@ def main():
     assert offset == {"standard": 11379, "speciali_lunghi": 5303,
                       "alias_sensibili": 120, "senza_note_null": 3198}, offset
 
-    # una tupla per id, 20 tuple per riga (mai spezzare un numero)
-    valori = ",\n      ".join(
-        ", ".join(f"({i})" for i in esclusi[k:k + 20])
-        for k in range(0, len(esclusi), 20))
     (HERE / "sql/05-verifica-staging-prossimi-readonly.sql").write_text(
-        VERIFICA.replace("__ESCLUSI_VALORI__", valori), encoding="utf-8")
+        VERIFICA.replace("__ESCLUSI_SQL__", esclusi_sql), encoding="utf-8")
     (HERE / "sql/06-rollback-prossimi-staging.sql").write_text(
         ROLLBACK, encoding="utf-8")
     print(f"esclusi_cumulativi={len(esclusi)} lotti=4x5000 "
@@ -184,7 +184,8 @@ def main():
 
 # Classificazione IDENTICA al generatore regime v1.7 (stessi pool attesi):
 # cambiarla qui sposterebbe le popolazioni e il preflight deve fermare.
-CTE = """livelli as (
+CTE = """esclusi as materialized (__ESCLUSI_SQL__),
+livelli as (
   select id, 'testa' as livello, top_notes as testo from public.perfumes
   union all select id, 'cuore', middle_notes from public.perfumes
   union all select id, 'fondo', base_notes from public.perfumes
@@ -227,8 +228,8 @@ CTE = """livelli as (
   select *, count(*) over (partition by strato_pool) as popolazione_strato_pool,
     row_number() over (partition by strato_pool
       order by md5('__SEED__:'||id::text)) as rn
-  from classificato
-  where id not in (__ESCLUSI__)
+  from classificato c
+  where not exists (select 1 from esclusi e where e.id=c.id)
 )"""
 
 INTESTAZIONE = """-- Boutique prossimi lotti staging 4x5000 v1.7 ribilanciati: SOLA LETTURA.
@@ -262,13 +263,13 @@ select a.strato_pool, coalesce(r.popolazione,0) as popolazione_reale,
 from attesi a left join reali r on r.strato_pool=a.strato_pool
 order by a.strato_pool;
 select count(*) as staging_righe,
-  count(distinct perfume_id) as staging_id_distinti,
-  count(*) filter (where perfume_id not in (__ESCLUSI__))
-    as staging_fuori_esclusi,
-  (count(*)=16700 and count(distinct perfume_id)=16700
-   and count(*) filter (where perfume_id not in (__ESCLUSI__))=0)
-    as gate_staging_ok
-from public.boutique_note_staging;
+  count(distinct s.perfume_id) as staging_id_distinti,
+  count(*) filter (where e.id is null) as staging_fuori_esclusi,
+  (count(*)=16700 and count(distinct s.perfume_id)=16700
+   and count(*) filter (where e.id is null)=0) as gate_staging_ok
+from public.boutique_note_staging s
+left join (select * from (__ESCLUSI_SQL__) as x(id)) e
+  on e.id=s.perfume_id;
 select lotto, count(*) as righe, count(distinct perfume_id) as id_distinti,
   min(tassonomia_versione) as versione
 from public.boutique_note_staging group by lotto order by lotto;
@@ -330,8 +331,7 @@ VERIFICA = """-- Verifica post-import prossimi 4x5000 v1.7: SOLA LETTURA, no pro
 -- 36700 lotto6. Scostamento = STOP, rollback del lotto (06, via separato).
 -- SVUOTATO REALE: termini reali prima>0 e dopo=0, quarantena NON scusa.
 begin transaction read only;
-with esclusi(id) as (values
-      __ESCLUSI_VALORI__),
+with esclusi as materialized (__ESCLUSI_SQL__),
 lotti as (
   select * from public.boutique_note_staging
   where lotto in ('lotto3-5000-v17-20261225','lotto4-5000-v17-20261225',

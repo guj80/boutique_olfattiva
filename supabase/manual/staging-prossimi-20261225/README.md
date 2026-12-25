@@ -125,3 +125,4 @@ La fixture prova gli strumenti, non il catalogo.
 (export mancante), come deve essere prima del passo browser.
 `genera-pacchetto.py` rigenera esclusi, `quote.json` e SQL in modo
 deterministico dalle fonti reali regime.
+SQL leggeri 25 dic sera: gli stessi 17.056 esclusi sono codificati come bitmask base64 (`get_bit`, bit=perfume_id, equivalenza verificata localmente); file 00–05 da 13–25 KB, incollabili in Supabase. Quote/seed/gate invariati.
