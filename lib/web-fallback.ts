@@ -317,14 +317,8 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
       source: 'web', sourceType, url: r.url, host,
       brand, nome, concentrazione: conc, anno: null,
       score,
-      motivo: sourceType === 'casa'
-        ? `fuori catalogo, pagina ufficiale ${host}`
-        : sourceType === 'rivenditore'
-          ? `fuori catalogo, rivenditore autorizzato ${host}`
-          : `fuori catalogo, riferimento personale dichiarato ${host} (non ufficiale)`,
-      differenze: sourceType === 'riferimento-personale'
-        ? ['fonte non ufficiale: uso personale dichiarato, diritti in quarantena multiutente']
-        : ['non nel DB: conferma tu, note dalla pagina fonte'],
+      motivo: sourceType === 'casa' ? 'Sito maison' : sourceType === 'rivenditore' ? 'Rivenditore' : 'Fonte da verificare',
+      differenze: sourceType === 'riferimento-personale' ? ['Fonte non ufficiale.'] : [],
       note_testa: null, note_cuore: null, note_fondo: null, note: null,
       note_originali: { testa: null, cuore: null, fondo: null, lineari: null },
       noteStato: 'mancanti',
@@ -380,19 +374,19 @@ export async function searchWebFallback(query: string, brandHint: string, timeou
   const cacheKey = `${foldPerfumeText(brandHint)}::${foldPerfumeText(query)}`;
   const cached = WEB_CACHE.get(cacheKey);
   if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
-    return { ...cached.value, candidati: cached.value.candidati.map((c) => ({ ...c })), chiamateWeb: 0, motivo: `${cached.value.motivo} Cache 30 minuti.` };
+    return { ...cached.value, candidati: cached.value.candidati.map((c) => ({ ...c })), chiamateWeb: 0, motivo: cached.value.motivo };
   }
-  if (!hasTavilyKey()) return { candidati: [], chiamateWeb: 0, motivo: 'Ricerca web non configurata: nessun fallback fuori catalogo.' };
+  if (!hasTavilyKey()) return { candidati: [], chiamateWeb: 0, motivo: 'Non verificabile ora.' };
   const res = await tavilySearch(`"${query}" perfume`, {
     maxResults: 10, includeDomains: webFallbackDomains(brandHint), timeoutMs,
   });
-  if (!res) return { candidati: [], chiamateWeb: 1, motivo: 'Ricerca web fuori catalogo senza risultati ammessi.' };
+  if (!res) return { candidati: [], chiamateWeb: 1, motivo: 'Non trovato.' };
   const candidati = await enrichWebCandidates(webResultsToCandidates(res.results, query), 3500);
   const outcome = {
     candidati, chiamateWeb: 1,
     motivo: candidati.length
-      ? 'Ipotesi web con provenienza, conferma tua.'
-      : 'Ricerca web senza identità verificabile.',
+      ? 'Scegli la creazione.'
+      : 'Non trovato.',
   };
   if (candidati.length) WEB_CACHE.set(cacheKey, { at: Date.now(), value: outcome });
   return outcome;

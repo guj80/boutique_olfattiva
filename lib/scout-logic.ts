@@ -42,7 +42,6 @@ export interface ScoutResponse {
   resolvedFamily: string | null;
   totalMatches: number;
   avviso?: string | null;
-  qualita?: { candidati: number; eleggibili: number; esclusi_scheda_incompleta?: number };
 }
 
 export function normalizeScoutKey(value?: string | null): string {
@@ -84,15 +83,13 @@ export async function collectProposals(filters: ScoutFilters, ownedKeys: string[
   let resolvedFamily: string | null = null;
   let totalMatches = 0;
   let avviso: string | null = null;
-  let qualita: ScoutResponse['qualita'];
   for (let attempt = 0; attempt < 4 && collected.length < 3; attempt += 1) {
     const res = await apiFetch('/api/scout', { method: 'POST', body: JSON.stringify({ ...filters, scoutFamily: resolvedFamily ?? filters.scoutFamily, excludedKeys: Array.from(seen) }) });
     const data = (await res.json()) as ScoutResponse & { error?: string };
-    if (!res.ok) throw new Error(data.error || `Scout non disponibile (${res.status})`);
+    if (!res.ok) throw new Error('Ricerca non riuscita. Riprova.');
     resolvedFamily = data.resolvedFamily ?? resolvedFamily;
     totalMatches = data.totalMatches ?? totalMatches;
     avviso = data.avviso ?? avviso;
-    qualita = data.qualita ?? qualita;
     const fresh = filterNewProposals(data.proposals || [], Array.from(seen));
     if (fresh.length === 0) { for (const item of data.proposals || []) seen.add(proposalKey(item)); continue; }
     for (const item of fresh) {
@@ -101,6 +98,6 @@ export async function collectProposals(filters: ScoutFilters, ownedKeys: string[
       seen.add(proposalKey(item));
     }
   }
-  if (collected.length < 3 && !avviso) avviso = `Schede complete verificate insufficienti per criteri esatti: trovate ${collected.length}. Nessun profumo senza note, incompleto o fuori criterio aggiunto.`;
-  return { proposals: collected, resolvedFamily, totalMatches, avviso: collected.length < 3 ? avviso : null, qualita };
+  if (collected.length < 3 && !avviso) avviso = "Con questi criteri non c'è un trittico completo.";
+  return { proposals: collected, resolvedFamily, totalMatches, avviso: collected.length < 3 ? avviso : null };
 }

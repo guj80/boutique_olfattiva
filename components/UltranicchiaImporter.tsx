@@ -98,7 +98,7 @@ export default function UltranicchiaImporter({
 
       if (mapped.length === 0) showToast('Nessun profumo trovato online.', 'error');
     } catch (err: any) {
-      showToast(err.message || 'Errore durante la ricerca.', 'error');
+      showToast('Non trovato. Riprova.', 'error');
     } finally {
       setSearchingBrand(false);
     }
@@ -132,7 +132,7 @@ export default function UltranicchiaImporter({
       });
 
       const saveData = await parseJsonSafe(saveRes);
-      if (!saveRes.ok) throw new Error(saveData?.error || (Array.isArray(saveData?.skipped) && saveData.skipped.length ? `Nessuna scheda salvata: ${saveData.skipped.map((s:any)=>`${s.nome}: ${s.motivo}`).join('; ')}` : 'Errore durante il salvataggio.'));
+      if (!saveRes.ok) throw new Error('Nessuna scheda salvata. Riprova.');
 
       const records: SavedRecord[] = Array.isArray(saveData.records)
         ? saveData.records.filter((r: any) => r && typeof r.id === 'string')
@@ -140,7 +140,7 @@ export default function UltranicchiaImporter({
 
       if (records.length === 0) {
         showToast(
-          saveData.message || 'Tutte le fragranze selezionate sono già presenti in archivio.'
+          'Già in archivio.'
         );
         setImportProgress(null);
         return;
@@ -211,16 +211,16 @@ export default function UltranicchiaImporter({
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 
       const skippedNote =
-        Array.isArray(saveData.skipped) && saveData.skipped.length ? ` · ${saveData.skipped.length} saltati (${saveData.skipped.map((s:any)=>s.motivo).join('; ')})` : '';
+        Array.isArray(saveData.skipped) && saveData.skipped.length ? ` · ${saveData.skipped.length} non aggiunte` : '';
       const failedNote = failed > 0 ? ` · ${failed} da completare nelle Bozze` : '';
 
       if (stopRequestedRef.current) {
         showToast(
-          `Importazione interrotta: ${completed}/${records.length} elaborati (${succeeded} ok${failedNote}).`
+          `Interrotto: ${completed}/${records.length}${failedNote}.`
         );
       } else {
         showToast(
-          `Importazione completata: ${succeeded}/${records.length} arricchiti${failedNote}${skippedNote}.`
+          `In Bozze: ${succeeded}/${records.length}${failedNote}${skippedNote}.`
         );
       }
 
@@ -233,7 +233,7 @@ export default function UltranicchiaImporter({
       setImportProgress(null);
       onImportComplete();
     } catch (err: any) {
-      showToast(err.message || 'Errore durante importazione.', 'error');
+      showToast('Salvataggio non riuscito. Riprova.', 'error');
       setImportProgress(null);
     }
   }
@@ -251,7 +251,7 @@ export default function UltranicchiaImporter({
               void handleSearchBrand();
             }
           }}
-          placeholder="Nome brand"
+          placeholder="Maison"
           className="flex-1 rounded-[16px] border border-white/10 bg-[#0E0A16] px-4 py-3 text-sm text-[#F6EFE4] focus:outline-none"
           disabled={!!importProgress}
         />
@@ -259,7 +259,7 @@ export default function UltranicchiaImporter({
           type="url"
           value={sourceUrl}
           onChange={(e) => setSourceUrl(e.target.value)}
-          placeholder="Link casa, negozio o collezione (facoltativo)"
+          placeholder="Link maison o negozio (facoltativo)"
           className="flex-1 rounded-[16px] border border-white/10 bg-[#0E0A16] px-4 py-3 text-sm text-[#F6EFE4] focus:outline-none"
           disabled={!!importProgress}
         />
@@ -275,7 +275,7 @@ export default function UltranicchiaImporter({
           ) : (
             <Search className="h-4 w-4" />
           )}
-          <span>{searchingBrand ? 'Ricerca...' : 'Cerca Brand'}</span>
+          <span>{searchingBrand ? 'Ricerca...' : 'Cerca'}</span>
         </button>
       </div>
 

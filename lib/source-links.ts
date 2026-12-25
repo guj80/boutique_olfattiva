@@ -25,34 +25,11 @@ const isHttp = (u?: string | null): u is string =>
 export function buildSourceLinks(
   p: Pick<Profumo, 'brand' | 'nome'> & StoredSourceUrls
 ): SourceLink[] {
-  const q = `${p.brand || ''} ${p.nome || ''}`.trim();
-  const enc = encodeURIComponent(q);
-  return [
-    {
-      key: 'web',
-      label: 'Ricerca web',
-      href: isHttp(p.url_sito_ufficiale)
-        ? p.url_sito_ufficiale.trim()
-        : `https://www.google.com/search?q=${encodeURIComponent(`${q} profumo`)}`,
-      direct: isHttp(p.url_sito_ufficiale),
-    },
-    {
-      key: 'parfumo',
-      label: 'Parfumo',
-      href: isHttp(p.url_parfumo)
-        ? p.url_parfumo.trim()
-        : `https://www.parfumo.com/s_perfumes_x.php?in=1&filter=${enc}`,
-      direct: isHttp(p.url_parfumo),
-    },
-    {
-      key: 'fragrantica',
-      label: 'Fragrantica',
-      href: isHttp(p.url_fragrantica)
-        ? p.url_fragrantica.trim()
-        : `https://www.fragrantica.com/search/?query=${enc}`,
-      direct: isHttp(p.url_fragrantica),
-    },
-  ];
+  const links: SourceLink[] = [];
+  if (isHttp(p.url_sito_ufficiale)) links.push({ key: 'web', label: 'Sito maison', href: p.url_sito_ufficiale.trim(), direct: true });
+  if (isHttp(p.url_parfumo)) links.push({ key: 'parfumo', label: 'Parfumo', href: p.url_parfumo.trim(), direct: true });
+  if (isHttp(p.url_fragrantica)) links.push({ key: 'fragrantica', label: 'Fragrantica', href: p.url_fragrantica.trim(), direct: true });
+  return links;
 }
 
 /** Smista un link incollato dall'utente nel campo giusto in base al dominio. */

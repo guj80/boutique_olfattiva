@@ -232,7 +232,7 @@ export default function CollezionePage() {
         seenScoutKeys
       );
 
-      setScoutResults(response.proposals); setScoutNotice(response.avviso || (response.qualita ? `Schede complete: ${response.qualita.eleggibili}/${response.qualita.candidati} candidati; esclusi incompleti ${response.qualita.esclusi_scheda_incompleta ?? 0}.` : null));
+      setScoutResults(response.proposals); setScoutNotice(response.avviso || null);
       setActiveScoutIdx(0);
       if (response.resolvedFamily) setLastResolvedFamily(response.resolvedFamily);
 
@@ -254,10 +254,10 @@ export default function CollezionePage() {
           proposals: response.proposals,
         });
       } else {
-        showToast('Nessuna creazione trovata con questi filtri esatti.', 'error');
+        showToast('Con questi criteri non c\'è un trittico completo.', 'error');
       }
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Errore durante la ricerca.', 'error');
+      showToast('Ricerca non riuscita. Riprova.', 'error');
     } finally {
       setScoutingLoading(false);
     }
@@ -356,7 +356,7 @@ export default function CollezionePage() {
       });
       showToast(`${payload.nome} importato nel Radar.`);
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Errore salvataggio.', 'error');
+      showToast('Salvataggio non riuscito. Riprova.', 'error');
     } finally {
       setSavingScoutKey(null);
     }
@@ -629,7 +629,7 @@ export default function CollezionePage() {
               <p className="text-xs text-[#B8A9C9]">
                 {scoutMode === 'ultranicchia'
                   ? 'Maison radicali e materie prime non convenzionali dal tuo archivio curato.'
-                  : 'Tre interpretazioni della stessa direzione olfattiva: Designer · Nicchia · Artistico.'}</p>{scoutNotice && <p className="text-xs text-amber-200/90 mt-2">{scoutNotice}</p>}{catalogQuality && <p className="text-[11px] text-white/50 mt-1">Catalogo {catalogQuality.totale}: senza note {catalogQuality.senza_note}, senza famiglia {catalogQuality.senza_famiglia}, senza accordi {catalogQuality.senza_accordi}, eleggibili {catalogQuality.eleggibili_suggerimenti}, Sangue {catalogQuality.con_nota_sangue}, Neve {catalogQuality.con_nota_neve}.</p>}<p className="hidden">
+                  : 'Tre interpretazioni della stessa direzione olfattiva: Designer · Nicchia · Artistico.'}</p>{scoutNotice && <p className="text-xs text-amber-200/90 mt-2">{scoutNotice}</p>}{catalogQuality && <details className="mt-1 text-[11px] text-white/50"><summary className="cursor-pointer">Dettaglio</summary><p>Schede {catalogQuality.totale} · senza note {catalogQuality.senza_note} · senza famiglia {catalogQuality.senza_famiglia} · senza accordi {catalogQuality.senza_accordi}</p></details>}<p className="hidden">
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
@@ -965,21 +965,13 @@ export default function CollezionePage() {
                                 )}
 
                                 {(item.provenienza || item.contrasto?.motivi?.length) && (
-                                  <div className="space-y-1 text-[11px] leading-relaxed text-[#B8A9C9]">
+                                  <details className="text-[11px] leading-relaxed text-[#B8A9C9]">
+                                    <summary className="cursor-pointer font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Fonte e note</summary>
                                     {item.provenienza && (
-                                      <p>
-                                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Provenienza </span>
-                                        {item.provenienza.etichetta}
-                                        {item.anno ? ` · anno dichiarato ${item.anno}` : ' · anno non dichiarato'}
-                                      </p>
+                                      <p>{item.provenienza.fonte_tipo === 'ufficiale' ? 'Sito maison' : item.provenienza.fonte_tipo === 'rivenditore' ? 'Rivenditore' : item.provenienza.fonte_tipo === 'aggregatore' ? 'Riferimento esterno' : 'Fonte da verificare'}{item.anno ? ` · ${item.anno}` : ''}{(item.provenienza.quarantena || item.provenienza.piramide_dichiarata !== 'completa') ? ' · Note da verificare' : ''}</p>
                                     )}
-                                    {item.contrasto?.motivi?.map((motivo) => (
-                                      <p key={motivo}>
-                                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Contrasto </span>
-                                        {motivo}
-                                      </p>
-                                    ))}
-                                  </div>
+                                    {item.contrasto?.motivi?.[0] && <p>{item.contrasto.motivi[0]}</p>}
+                                  </details>
                                 )}
 
                                 {(item.note_testa || item.note_cuore || item.note_fondo) && (
@@ -1102,8 +1094,7 @@ export default function CollezionePage() {
                   Importa un nuovo Brand
                 </h3>
                 <p className="text-sm text-[#B8A9C9]">
-                  Cerca sul web, seleziona i profumi e lascia che l&apos;AI trovi note e nasi.
-                  Finiranno nelle Bozze.
+                  Scegli le creazioni da aggiungere. Le rivedi prima di salvarle.
                 </p>
               </div>
               <UltranicchiaImporter onImportComplete={() => setRadarSubTab('bozze')} />
@@ -1120,8 +1111,7 @@ export default function CollezionePage() {
                   Bozze da Approvare
                 </h3>
                 <p className="text-sm text-[#B8A9C9]">
-                  Controlla i dati estratti e aggiungi il flacone se disponibile. Se approvi, il
-                  profumo entra nel DB globale.
+                  Controlla maison, nome, concentrazione e note. Se approvi, entra in archivio.
                 </p>
               </div>
               <UltranicchiaDrafts

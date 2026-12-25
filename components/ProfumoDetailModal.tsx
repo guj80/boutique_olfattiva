@@ -332,7 +332,7 @@ export function ProfumoDetailModal({
       setRawImageSource(null);
       setProcessedPreview(null);
       setProcessedBlob(null);
-      showToast('Flacone salvato e sincronizzato nel DB globale.');
+      showToast('Flacone salvato.');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Errore salvataggio flacone.';
       showToast(msg, 'error');
@@ -625,7 +625,7 @@ export function ProfumoDetailModal({
                 style={{ color: aura.primary }}
                 className="font-mono text-[10px] font-bold uppercase tracking-widest"
               >
-                Studio Flacone Puro (PNG trasparente)
+                Foto flacone
               </span>
               <button
                 type="button"
@@ -902,11 +902,10 @@ export function ProfumoDetailModal({
                       { officialHost: officialHostForBrand(profumo.brand) },
                     );
                     return (
-                      <p className="border-t border-white/5 pt-2.5 text-[11px] leading-relaxed text-[#B8A9C9]">
-                        <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Provenienza </span>
-                        {provenienza.etichetta}
-                        {provenienza.quarantena ? ` · In quarantena: ${provenienza.quarantena.motivo}.` : ''}
-                      </p>
+                      <details className="border-t border-white/5 pt-2.5 text-[11px] leading-relaxed text-[#B8A9C9]">
+                        <summary className="cursor-pointer font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/70">Fonte e note</summary>
+                        <p>{provenienza.fonte_tipo === 'ufficiale' ? 'Sito maison' : provenienza.fonte_tipo === 'rivenditore' ? 'Rivenditore' : provenienza.fonte_tipo === 'aggregatore' ? 'Riferimento esterno' : 'Fonte da verificare'}{(provenienza.quarantena || provenienza.piramide_dichiarata !== 'completa') ? ' · Note da verificare' : ''}</p>
+                      </details>
                     );
                   })()}
 
@@ -943,14 +942,14 @@ export function ProfumoDetailModal({
                 className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-widest"
               >
                 <Globe className="h-3.5 w-3.5" />
-                <span>Aggiorna scheda da URL (Ricerca web, Parfumo, Fragrantica)</span>
+                <span>Link del profumo</span>
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="url"
                   value={sourceUrlInput}
                   onChange={(e) => setSourceUrlInput(e.target.value)}
-                  placeholder="https://www.fragrantica.it/... oppure link sito ufficiale della maison"
+                  placeholder="https://…"
                   style={{ borderColor: `${aura.primary}40` }}
                   className="flex-1 rounded-xl border bg-[#161024] px-3 py-2.5 text-xs text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:outline-none"
                 />
@@ -970,8 +969,8 @@ export function ProfumoDetailModal({
                     {enrichingFromSource
                       ? 'Lettura...'
                       : sourceUrlInput.trim()
-                      ? 'Importa da Link'
-                      : 'Completa Dati'}
+                      ? 'Aggiorna'
+                      : 'Completa note'}
                   </span>
                 </button>
               </div>

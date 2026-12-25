@@ -4,7 +4,6 @@ import { requireUser , supabaseUserClient} from '@/lib/api-auth';
 import { getNoteSearchVariants, formatPerfumeNote } from '@/lib/dictionary';
 import { PURE_FAMILIES } from '@/lib/families';
 import { makeScoutPairKey, type ScoutCategory, type ScoutProposal } from '@/lib/scout-logic';
-import { assessPerfumeSheet } from '@/lib/catalogo-qualita';
 import { FAMILY_ACCORDS, selectExactCandidates, assessCompleteExact, familyDominance, expertShortlist, dataQualityFlags, selectContrastTrio } from '@/lib/trittico-exatto.mjs';
 import { schedaProvenance, isQuarantined } from '@/lib/provenienza.mjs';
 import { officialHostForBrand } from '@/lib/source-policy';
@@ -111,8 +110,7 @@ function motivoPiramide(nome: string, testa: string | null, cuore: string | null
 
 function avvisoEsatto(count: number, family: string | null, includeNotes: string[], excludeNotes: string[]): string | null {
   if (count >= 3) return null;
-  const criteri = [family ? `famiglia ${family}` : 'qualsiasi famiglia', includeNotes.length ? `includere ${includeNotes.join(', ')}` : null, excludeNotes.length ? `escludere ${excludeNotes.join(', ')}` : null].filter(Boolean).join('; ');
-  return `Schede complete verificate insufficienti per criteri esatti (${criteri}): trovate ${count}. Nessun profumo senza note, incompleto o fuori criterio aggiunto.`;
+  return "Con questi criteri non c'è un trittico completo.";
 }
 export async function POST(req: Request) {
   const auth = await requireUser(req);
@@ -176,7 +174,7 @@ export async function POST(req: Request) {
         motivo: motivoPiramide(r.nome, r.note_testa || null, r.note_cuore || null, r.note_fondo || null),
         url_foto_vetrina: r.immagine_url || null,
       }));
-      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes), qualita: { candidati: rows.length, eleggibili: valid.length } });
+      return NextResponse.json({ proposals, resolvedFamily, totalMatches: valid.length, avviso: avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes) });
     }
 
     // Trittico ripensato per 59k righe: niente scansione sequenziale del
@@ -323,7 +321,7 @@ export async function POST(req: Request) {
         url_foto_vetrina: null,
       };
     });
-    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: (() => { const cats = new Set(picked.map((x) => x.category)); const missingCats = ['Designer','Nicchia','Artistico'].filter((c) => !cats.has(c as ScoutCategory)); const base = avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes); const bounded = pools.some((pool) => !pool.exhausted); return missingCats.length ? `${base ? `${base} ` : ''}Categorie mancanti per criteri esatti: ${missingCats.join(', ')}.${bounded ? ' Ricerca mirata non esaustiva: tetto pool raggiunto, non dichiaro assenza nel catalogo.' : ''}` : base; })(), qualita: { candidati: rows.length, eleggibili: candidates.length, esclusi_scheda_incompleta: rows.filter((r: any) => !assessPerfumeSheet(r).eligible).length } });
+    return NextResponse.json({ proposals, resolvedFamily, totalMatches: candidates.length, avviso: (() => { const cats = new Set(picked.map((x) => x.category)); const missingCats = ['Designer','Nicchia','Artistico'].filter((c) => !cats.has(c as ScoutCategory)); const base = avvisoEsatto(proposals.length, resolvedFamily, includeNotes, excludeNotes); return missingCats.length ? `Manca: ${missingCats.join(', ')}.` : base; })() });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Errore interno durante la ricerca.' }, { status: 500 });
   }

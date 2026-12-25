@@ -85,10 +85,8 @@ export function canonicalBrand(raw: string): string {
   return tokens.join(' ');
 }
 
-function diffLabel(read: string, candidate: string): string {
-  const a = foldPerfumeText(read).replace(/\s/g, ''), b = foldPerfumeText(candidate).replace(/\s/g, '');
-  let i = 0; while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
-  return `grafia diversa dal carattere ${i + 1}: letto “${read}”, catalogo “${candidate}”`;
+function diffLabel(_read: string, _candidate: string): string {
+  return 'Grafia diversa';
 }
 
 export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string, nomeIn: string, concentrazione?: string | null): CandidateResult {
@@ -98,7 +96,7 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
   const reqBucket = concentrationBucket(concentrazione || '');
   const queryTokens = extractSearchTokens(`${brand} ${nome}`);
   const nameTokens = extractSearchTokens(nome);
-  if (!queryTokens.length) return { candidati: [], stato: 'nessuno', motivoStato: 'Nessun nome leggibile.' };
+  if (!queryTokens.length) return { candidati: [], stato: 'nessuno', motivoStato: 'Non trovato.' };
 
   const byKey = new Map<string, CatalogCandidate>();
   for (const row of rows) {
@@ -130,40 +128,37 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
     const exactFull = `${fb} ${fn}` === fNome || (Boolean(fBrand) && exactBrand && exactName);
     const sim = similarity(fn, fNome);
 
-    let score = 0; const motivi: string[] = []; const differenze: string[] = [];
-    if (exactFull || exactRawTokenSet) { score = 94; motivi.push('maison e nome identici'); }
+    let score = 0; const differenze: string[] = [];
+    if (exactFull || exactRawTokenSet) { score = 94; }
     else if (exactTokenSet && queryTokens.length > 1) {
       score = queryCov.fuzzy ? 84 : 92;
-      motivi.push(queryCov.fuzzy ? 'maison e nome presenti con grafia vicina' : 'maison e nome identici, ordine libero');
       if (queryCov.fuzzy) differenze.push(diffLabel(nome, `${b} ${n}`));
     } else if (fBrand && exactBrand && candNameTokens.length > 0 && nameCov.covered === candNameTokens.length) {
       score = (nameCov.fuzzy ? 78 : 84) - Math.min(8, extraTokens * 2);
-      motivi.push(nameCov.fuzzy ? 'maison identica, nome con grafia vicina' : 'maison identica, nome contenuto nella ricerca');
       if (nameCov.fuzzy) differenze.push(diffLabel(nome, n));
     } else if (fBrand && exactBrand && nameTokens.length > 0 && tokenCoverage(nameTokens, candNameTokens).covered === nameTokens.length) {
-      score = 80 - Math.min(8, extraTokens * 2); motivi.push('maison identica, parole del nome presenti');
+      score = 80 - Math.min(8, extraTokens * 2);
     } else if (!fBrand && queryTokens.length > 1 && queryCov.covered === queryTokens.length) {
       score = (queryCov.fuzzy ? 76 : 86) - Math.min(12, extraTokens * 4);
-      motivi.push(queryCov.fuzzy ? 'maison e nome presenti con grafia vicina' : 'maison e nome presenti, ordine libero');
       if (queryCov.fuzzy) differenze.push(diffLabel(nome, `${b} ${n}`));
     } else if (exactName) {
-      score = fBrand ? 60 : 90; motivi.push('nome identico');
+      score = fBrand ? 60 : 90;
     } else if (!fBrand && candNameTokens.length > 0 && nameCov.covered === candNameTokens.length && queryTokens.length > candNameTokens.length) {
-      score = 56; motivi.push('nome identico, maison diversa da quella scritta');
-      differenze.push(`maison catalogo “${b}”: verifica che sia quella che cercavi`);
+      score = 56;
+      differenze.push('Maison diversa');
     } else if ((exactBrand || brandInQuery) && queryTokens.length > 1) {
-      score = 55; motivi.push('della maison scritta, nome diverso');
+      score = 55;
       differenze.push(`nome catalogo “${n}” diverso da quello scritto`);
     } else if (exactBrand || brandInQuery || (queryTokens.length === 1 && tokenCoverage(queryTokens, fullTokens).covered === 1)) {
       // Maison sola: maison esatta prima delle maison che contengono
       // soltanto la parola cercata (Câline/Comin ambigue nel benchmark).
       const maisonEsatta = queryTokens.length === 1 &&
         (canonicalBrand(b) === canonicalBrand(nome) || brandCompact === queryTokens[0]);
-      score = maisonEsatta ? 72 : 58; motivi.push('della maison cercata, scegli la creazione');
+      score = maisonEsatta ? 72 : 58;
     } else if (sim >= 0.72 && fNome.length >= 5) {
-      score = Math.round(sim * 62); motivi.push(`nome simile (${Math.round(sim * 100)}%)`); differenze.push(diffLabel(nome, n));
+      score = Math.round(sim * 62); differenze.push(diffLabel(nome, n));
     } else if (nameTokens.length > 0 && tokenCoverage(nameTokens, candNameTokens).covered === nameTokens.length) {
-      score = 58; motivi.push('tutte le parole del nome presenti');
+      score = 58;
     } else continue;
 
     // Soglia identità: un token lungo/numerico scritto e assente nel
@@ -176,24 +171,22 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
 
     if (fBrand && !exactBrand) {
       score -= exactName ? 4 : 40;
-      differenze.push(`maison diversa: letto “${brand}”, catalogo “${b}”`);
-    } else if (!fBrand && !brandInQuery && !exactFull) {
-      motivi.push('maison dal catalogo, non scritta');
+      differenze.push('Maison diversa');
     }
     let conflitto = false;
     if (reqBucket && bucket) {
-      if (reqBucket === bucket) { score += 5; motivi.push('concentrazione concorde'); }
-      else { score -= 5; conflitto = true; differenze.push(`concentrazione diversa: letto “${concentrazione}”, catalogo “${conc}”`); }
+      if (reqBucket === bucket) { score += 5; }
+      else { score -= 5; conflitto = true; differenze.push(`Concentrazione diversa: ${conc}`); }
     } else if (reqBucket && !bucket) {
       // Concentrazione richiesta ma non dichiarata in catalogo: mai pari
       // alla variante certa, differenza esplicita (ignoto ≠ concorde).
-      score -= 3; differenze.push(`concentrazione non dichiarata in catalogo: verifica che sia “${concentrazione}”`);
+      score -= 3; differenze.push('Concentrazione da confermare');
     }
     if (score < CANDIDATE_THRESHOLD) continue;
     const c: CatalogCandidate = {
       id: `${row.source}-${String(row.id)}`, source: row.source, brand: b, nome: n,
       concentrazione: conc, anno: typeof row.anno === 'number' ? row.anno : null,
-      score, motivo: motivi.join('; '), differenze,
+      score, motivo: '', differenze,
       brandDalCatalogo: !fBrand && !brandInQuery, conflittoConcentrazione: conflitto,
       tokenExtra: extraTokens,
     };
@@ -207,7 +200,7 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
     .sort((a, b) => b.score - a.score || (a.tokenExtra || 0) - (b.tokenExtra || 0) ||
       a.brand.localeCompare(b.brand) || a.nome.localeCompare(b.nome))
     .slice(0, 6);
-  if (!candidati.length) return { candidati, stato: 'nessuno', motivoStato: 'Nessun candidato sopra soglia: scheda manuale o nuova ricerca.' };
+  if (!candidati.length) return { candidati, stato: 'nessuno', motivoStato: 'Non trovato.' };
   const top = candidati[0], second = candidati[1];
   const topExact = foldPerfumeText(top.nome) === fNome || `${foldPerfumeText(top.brand)} ${foldPerfumeText(top.nome)}` === fNome ||
     (Boolean(fBrand) && canonicalBrand(top.brand) === canonBrand && foldPerfumeText(top.nome) === fNome) ||
@@ -215,7 +208,7 @@ export function evaluateCatalogCandidates(rows: CandidateRow[], brandIn: string,
   const forte = topExact && !top.conflittoConcentrazione && (!second || (top.score - second.score >= 15 && second.score < 75));
   return {
     candidati, stato: forte ? 'forte' : 'plausibile',
-    motivoStato: forte ? 'Corrispondenza forte, conferma comunque tua.' : 'Più ipotesi o differenza da verificare: scegli tu.',
+    motivoStato: forte ? 'È questo?' : 'Scegli la creazione.',
   };
 }
 

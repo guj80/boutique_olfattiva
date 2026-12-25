@@ -71,7 +71,7 @@ test('identity: bloccato dai tetti = sconosciuto, mai assente', () => {
   const src = readFileSync('app/api/identity/route.ts', 'utf8');
   assert.ok(src.includes(",{scope:'web'}"));
   assert.ok(src.includes("web.bloccato||web.timeout||web.chiamateWeb===0?'sconosciuto':'nessuno'"));
-  assert.ok(src.includes('Non vuol dire assente'));
+  assert.ok(src.includes('Non verificabile ora'));
   const scanner = readFileSync('app/scanner/page.tsx', 'utf8');
   assert.ok(scanner.includes("'Non verificabile ora'"));
 });

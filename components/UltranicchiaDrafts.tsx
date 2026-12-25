@@ -47,12 +47,12 @@ function getPyramidStatus(draft: Draft): PyramidStatus {
   ).length;
 
   if (filled === 3) {
-    return { label: 'Piramide completa', tone: 'complete' };
+    return { label: 'Note complete', tone: 'complete' };
   }
   if (filled >= 1) {
-    return { label: 'Note lineari / parziali', tone: 'linear' };
+    return { label: 'Note da completare', tone: 'linear' };
   }
-  return { label: 'Senza note', tone: 'empty' };
+  return { label: 'Note mancanti', tone: 'empty' };
 }
 
 export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => void }) {
@@ -143,7 +143,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
       if (error) throw error;
       setDrafts((data || []) as Draft[]);
     } catch (err: any) {
-      showToast('Errore caricamento bozze: ' + err.message, 'error');
+      showToast('Bozze non caricate. Riprova.', 'error');
     } finally {
       setLoading(false);
     }
@@ -177,7 +177,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
         prev.map((d) => (d.id === draft.id ? { ...d, immagine_url: publicUrl } : d))
       );
       closeBottleStudio();
-      showToast('Flacone salvato nella bozza e pronto per la pubblicazione.');
+      showToast('Flacone salvato.');
     } catch (err: any) {
       showToast(err?.message || 'Errore salvataggio flacone.', 'error');
     } finally {
@@ -195,7 +195,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
       if (publishErr) throw publishErr;
 
       if (bottleDraftId === id) closeBottleStudio();
-      showToast('Profumo approvato e aggiunto al DB globale!');
+      showToast('In archivio.');
       setDrafts((prev) => prev.filter((d) => d.id !== id));
       onRefresh();
     } catch (err: any) {
@@ -238,7 +238,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
         throw new Error(data?.error || 'Nessun dato aggiuntivo trovato.');
       }
 
-      showToast('Dati aggiornati dalla fonte web.');
+      showToast('Scheda aggiornata.');
       await fetchDrafts();
     } catch (err: any) {
       showToast(err?.message || 'Errore durante il nuovo tentativo.', 'error');
@@ -358,16 +358,13 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                         {draft.note_fondo}
                       </p>
                     )}
-                    {(draft.motivo_review?.length || draft.fonte_dettagli?.length) ? (
-                      <p className="text-[11px] text-amber-200/90">
-                        {draft.stato}{draft.motivo_review?.length ? ` · ${draft.motivo_review.join(', ')}` : ''}
-                        {draft.fonte_dettagli?.[0]?.url ? ` · fonte: ${draft.fonte_dettagli[0].url}` : ' · fonte non dichiarata'}
-                        {draft.fonte_dettagli?.some((d:any)=>d.promuovibile===false) ? ' · non promuovibile' : ''}
-                      </p>
-                    ) : null}
+                    <p className="text-[11px] text-amber-200/90">
+                      Da completare
+                      {draft.fonte_dettagli?.[0]?.url ? <> · <a href={draft.fonte_dettagli[0].url} target="_blank" rel="noopener noreferrer" className="underline">Fonte</a></> : ' · Fonte da verificare'}
+                    </p>
                     {status.tone === 'empty' && (
                       <p className="text-[#B8A9C9]/60">
-                        Nessuna nota rilevata: usa Riprova. Approvazione bloccata finche' piramide completa e fonte verificata.
+                        Note mancanti. Completa le note per approvare.
                       </p>
                     )}
                   </div>
@@ -397,7 +394,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                   type="button"
                   onClick={() => handleRetryEnrich(draft.id)}
                   disabled={isBusy}
-                  title="Riprova arricchimento web"
+                  title="Cerca le note"
                   className="flex items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#0E0A16] px-3 py-2 text-xs font-semibold text-[#B8A9C9] transition hover:text-[#F6EFE4] hover:bg-white/5 disabled:opacity-50"
                 >
                   <RotateCw
@@ -420,7 +417,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                   type="button"
                   onClick={() => handleApprove(draft.id)}
                   disabled={isBusy || status.tone !== 'complete' || draft.fonte_dettagli?.some((d:any)=>d.promuovibile===false)}
-                  title={status.tone !== 'complete' ? 'Approvazione bloccata: piramide non completa' : 'Approva'}
+                  title={status.tone !== 'complete' ? 'Completa le note per approvare.' : 'Approva'}
                   style={{ backgroundColor: aura.primary }}
                   className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 rounded-full px-5 py-2 text-xs font-bold text-[#08060C] transition hover:opacity-90 disabled:opacity-50"
                 >
@@ -444,7 +441,7 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
                     style={{ color: aura.primary }}
                     className="font-mono text-[10px] uppercase tracking-widest font-bold"
                   >
-                    Studio Flacone — {draft.nome}
+                    Foto flacone — {draft.nome}
                   </span>
                   <button
                     type="button"

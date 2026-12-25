@@ -36,11 +36,11 @@ function title(s:string){return s.split(' ').filter(Boolean).map(w=>w.length<=3?
 export function parseAllowedLink(raw:string):LinkIdentity{
   let u:URL; try{u=new URL(raw.trim());}catch{return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host:'',reason:'Link non valido.'};}
   const host=u.hostname.toLowerCase().replace(/^www\./,'');
-  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non valido: serve https senza credenziali ne porta non standard.'};
-  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Fonte non ammessa: usa casa, rivenditore autorizzato o ricerca a mano.'};
+  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non valido. Incolla l\'indirizzo completo.'};
+  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Usa il link ufficiale o cerca per nome.'};
   const official=Object.entries(OFFICIAL).find(([d])=>host===d||host.endsWith('.'+d));
   const retailer=RETAILERS.some(d=>hostMatches(host,d));
-  if(!official&&!retailer) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Dominio non riconosciuto come casa o rivenditore ammesso: usa ricerca a mano.'};
+  if(!official&&!retailer) return{ok:false,sourceType:null,brand:null,nome:null,concentrazione:null,host,reason:'Link non riconosciuto. Cerca per nome.'};
   const segments=u.pathname.split('/').filter(Boolean).map(seg=>{try{return decodeURIComponent(seg)}catch{return seg}})
     .map(seg=>seg.replace(/\.html?$/i,'').replace(/[-_+]/g,' ').replace(/\b\d{2,4}\s*ml\b/gi,' ').replace(/\s+/g,' ').trim())
     .filter(seg=>seg.length>=2&&!NOISE.has(seg.toLowerCase()));
@@ -51,10 +51,10 @@ export function parseAllowedLink(raw:string):LinkIdentity{
     const brand=official[1];
     const brandWords=new Set(brand.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' '));
     const nameWords=words.filter(w=>!brandWords.has(w.toLowerCase()));
-    return{ok:nameWords.length>0,sourceType:'casa',brand,nome:nameWords.length?title(nameWords.join(' ')):null,concentrazione:conc,host,reason:nameWords.length?'Identita dallo slug della casa; nessun testo o immagine copiati.':'Link casa senza nome prodotto leggibile nello slug.'};
+    return{ok:nameWords.length>0,sourceType:'casa',brand,nome:nameWords.length?title(nameWords.join(' ')):null,concentrazione:conc,host,reason:nameWords.length?'Sito maison':'Nome non letto dal link. Cerca per nome.'};
   }
   // Rivenditore: slug intero come query, maison dal catalogo se univoca.
-  return{ok:words.length>=2,sourceType:'rivenditore',brand:null,nome:words.length?title(words.join(' ')):null,concentrazione:conc,host,reason:words.length>=2?'Identita dallo slug del rivenditore; nessun testo o immagine copiati.':'Link rivenditore senza nome prodotto leggibile nello slug.'};
+  return{ok:words.length>=2,sourceType:'rivenditore',brand:null,nome:words.length?title(words.join(' ')):null,concentrazione:conc,host,reason:words.length>=2?'Rivenditore':'Nome non letto dal link. Cerca per nome.'};
 }
 
 // --- Politica fonti per import e arricchimento ultra-nicchia ---
@@ -69,12 +69,12 @@ export interface SourceClass { ok:boolean; sourceType:'casa'|'rivenditore'|null;
 export function classifySourceUrl(raw:string):SourceClass{
   let u:URL; try{u=new URL(raw.trim());}catch{return{ok:false,sourceType:null,brand:null,host:'',reason:'Link non valido.'};}
   const host=u.hostname.toLowerCase().replace(/^www\./,'');
-  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,host,reason:'Link non valido: serve https senza credenziali ne porta non standard.'};
-  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,host,reason:'Fonte non ammessa: usa casa o rivenditore autorizzato.'};
+  if(u.protocol!=='https:'||u.username||u.password||(u.port&&u.port!=='443')) return{ok:false,sourceType:null,brand:null,host,reason:'Link non valido. Incolla l\'indirizzo completo.'};
+  if(isBlockedHost(host)) return{ok:false,sourceType:null,brand:null,host,reason:'Usa il link ufficiale o cerca per nome.'};
   const official=Object.entries(OFFICIAL).find(([d])=>host===d||host.endsWith('.'+d));
-  if(official) return{ok:true,sourceType:'casa',brand:official[1],host,reason:'Fonte casa.'};
-  if(RETAILERS.some(d=>hostMatches(host,d))) return{ok:true,sourceType:'rivenditore',brand:null,host,reason:'Fonte rivenditore autorizzato.'};
-  return{ok:false,sourceType:null,brand:null,host,reason:'Dominio non riconosciuto come casa o rivenditore ammesso.'};
+  if(official) return{ok:true,sourceType:'casa',brand:official[1],host,reason:'Sito maison.'};
+  if(RETAILERS.some(d=>hostMatches(host,d))) return{ok:true,sourceType:'rivenditore',brand:null,host,reason:'Rivenditore.'};
+  return{ok:false,sourceType:null,brand:null,host,reason:'Link non riconosciuto. Cerca per nome.'};
 }
 function foldBrand(s:string){return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
 export function officialHostForBrand(brand:string):string|null{

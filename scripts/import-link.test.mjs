@@ -56,8 +56,8 @@ test('progressivo automatico, cache, timeout e bozza needs_review', () => {
   const web = readFileSync('lib/web-fallback.ts', 'utf8');
   const importLink = readFileSync('app/api/import-link/route.ts', 'utf8');
   assert.match(identity, /phase==='catalog'/); assert.match(identity, /Promise\.all/);
-  assert.match(scanner, /phase:'catalog'/); assert.match(scanner, /Note e foto in arrivo automatico/);
+  assert.match(scanner, /phase:'catalog'/); assert.match(scanner, /Note e foto in arrivo/);
   assert.match(web, /WEB_CACHE/); assert.match(web, /timeoutMs = 3500/);
   assert.match(importLink, /stato: 'needs_review'/); assert.match(importLink, /diritti_quarantena: true/);
-  assert.match(scanner, /foto uso personale, quarantena multiutente/);
+  assert.match(scanner, /Fonte da verificare/);
 });
