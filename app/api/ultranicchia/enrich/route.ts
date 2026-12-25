@@ -39,7 +39,7 @@ export async function POST(req: Request) {
     if (record.stato === 'approved') return NextResponse.json({ success: false, updated: false, esito: 'approvata', error: 'Scheda approvata: enrich non sovrascrive.' }, { status: 422 });
     const result = await enrichStagingPerfume(record.brand_canonico, record.nome, {
       supabase: supabase,
-      userId: (auth as any).user?.id || 'utente',
+      userId: (auth as any).user.id,
       scanId: crypto.randomUUID(),
       fonteDettagli: record.fonte_dettagli,
     });

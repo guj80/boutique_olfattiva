@@ -15,9 +15,25 @@ export async function requireUser(req: Request) {
   }
 
   const token = authHeader.split(' ')[1];
-  
+  if (!token) {
+    return {
+      error: NextResponse.json(
+        { error: 'Autenticazione richiesta. Effettua il login.' },
+        { status: 401 }
+      )
+    };
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return {
+      error: NextResponse.json(
+        { error: 'Configurazione server incompleta: accesso bloccato.' },
+        { status: 503 }
+      )
+    };
+  }
 
   // Creiamo un client usa-e-getta solo per validare il token.
   // NOTA: Non usiamo la service role qui. La sicurezza prima di tutto.
@@ -36,10 +52,21 @@ export async function requireUser(req: Request) {
     };
   }
 
-  // Se OWNER_USER_ID e' impostata su Vercel, solo quell'utente puo' usare le API.
-  // Se non e' impostata il comportamento resta invariato (qualsiasi utente loggato).
+  // OWNER_USER_ID fail-closed: assente o non UUID = API bloccate per
+  // tutti (503), mai "qualsiasi utente loggato". Solo il proprietario
+  // passa. Prima di aprire ad amici serve sostituire questo cancello con
+  // una allowlist/multiutente esplicita: togliere la variabile non apre
+  // piu' nulla, blocca tutto (voluto). Vedi docs/caps-atomici.md.
   const ownerId = (process.env.OWNER_USER_ID || '').trim();
-  if (ownerId && user.id !== ownerId) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ownerId)) {
+    return {
+      error: NextResponse.json(
+        { error: 'Accesso non configurato: API bloccate.' },
+        { status: 503 }
+      ),
+    };
+  }
+  if (user.id !== ownerId) {
     return {
       error: NextResponse.json({ error: 'Accesso non consentito.' }, { status: 403 }),
     };

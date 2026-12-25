@@ -81,7 +81,9 @@ function deduplicatePyramid(
   };
 }
 
-const MAX_SCAN_CALLS = 3; // search + extract + IA, mai oltre
+// Tetti per operazione per scope: web search+extract, IA una sola.
+const MAX_SCAN_WEB_CALLS = 2;
+const MAX_SCAN_AI_CALLS = 1;
 
 export async function enrichStagingPerfume(
   brand: string,
@@ -112,7 +114,7 @@ export async function enrichStagingPerfume(
 
   // 1. Una sola ricerca multi-fonte: casa preferita, poi fonti dichiarate.
   const budget1 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
-    maxScanCalls: MAX_SCAN_CALLS,
+    scope: 'web', maxScanCalls: MAX_SCAN_WEB_CALLS, kind: 'enrich-search', provider: 'tavily',
   });
   if (!budget1.ok) {
     return { status: 'budget', error: budget1.reason, updatePayload: { stato: 'needs_review', motivo_review: ['tetto_chiamate'] } };
@@ -128,6 +130,7 @@ export async function enrichStagingPerfume(
     reason: 'una ricerca su domini ammessi', provider: 'tavily', model: 'search',
     ms: Date.now() - tSearch, ok: Boolean(webData),
     error: webData ? null : 'nessun risultato su fonti ammesse',
+    reservationId: budget1.reservationId || null,
   });
   if (!webData || webData.results.length === 0) return notFound('nessuna_fonte_ammessa');
 
@@ -149,10 +152,12 @@ export async function enrichStagingPerfume(
   let contextText = `${fonte.title}\n${fonte.content}`.trim();
 
   // 2. Al massimo una lettura pagina, solo se lo snippet non basta.
+  let budget2Reason = '';
   if (contextText.length < 600) {
     const budget2 = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
-      maxScanCalls: MAX_SCAN_CALLS,
+      scope: 'web', maxScanCalls: MAX_SCAN_WEB_CALLS, kind: 'enrich-extract', provider: 'tavily',
     });
+    if (!budget2.ok) budget2Reason = budget2.reason || 'Tetto chiamate raggiunto.';
     if (budget2.ok) {
       const tExtract = Date.now();
       const pageText = await tavilyExtract(fonte.url, 5500).catch(() => null);
@@ -161,13 +166,20 @@ export async function enrichStagingPerfume(
         reason: 'una lettura pagina fonte ammessa', provider: 'tavily', model: 'extract',
         ms: Date.now() - tExtract, ok: Boolean(pageText),
         error: pageText ? null : 'lettura pagina fallita',
+        reservationId: budget2.reservationId || null,
       });
       if (pageText && pageText.trim().length > 150) {
         contextText = pageText.trim().slice(0, 6000);
       }
     }
   }
-  if (contextText.length < 120) return notFound('fonte_insufficiente');
+  if (contextText.length < 120) {
+    // Snippet insufficiente e lettura bloccata dai tetti: sconosciuto
+    // (status budget), non "fonte assente/insufficiente" accertata.
+    if (budget2Reason)
+      return { status: 'budget', error: budget2Reason, updatePayload: { stato: 'needs_review', motivo_review: ['tetto_chiamate'] } };
+    return notFound('fonte_insufficiente');
+  }
 
   const prompt = `Sei un catalogatore tecnico di profumeria ultra-nicchia.
 Estrai i dati tecnici SOLO per questo profumo, SOLO dal testo fonte:
@@ -189,6 +201,7 @@ REGOLE TASSATIVE:
 
   // 3. Una sola chiamata IA, tetto controllato prima.
   let budgetReason = '';
+  let aiReservationId: string | null = null;
   try {
     const aiResult = await callAIWithFallback<EnrichedPerfumeData>([{ text: prompt }], {
       jsonMode: true,
@@ -198,18 +211,20 @@ REGOLE TASSATIVE:
       maxAttempts: 1,
       beforeAttempt: async () => {
         const b = await checkAiBudget(ctx.supabase, ctx.userId, ctx.scanId, {
-          maxScanCalls: MAX_SCAN_CALLS,
+          scope: 'ai', maxScanCalls: MAX_SCAN_AI_CALLS, kind: 'enrich', provider: 'gemini',
         });
         budgetReason = b.reason || '';
+        if (b.ok && b.reservationId) aiReservationId = b.reservationId;
         return b.ok;
       },
     });
-    for (const a of aiResult.attempts) {
+    for (let i = 0; i < aiResult.attempts.length; i++) { const a = aiResult.attempts[i];
       await logAiCall(ctx.supabase, {
         userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich', role: 'estrazione',
         reason: 'scheda da fonte ammessa', provider: a.provider, model: a.model,
         ms: a.latencyMs, ok: a.ok, error: a.error || null,
         inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+        reservationId: i === 0 ? aiReservationId : null,
       });
     }
     if (!aiResult.data) {
@@ -264,12 +279,13 @@ REGOLE TASSATIVE:
       },
     };
   } catch (err: any) {
-    for (const a of err?.attempts || []) {
+    for (let i = 0; i < (err?.attempts || []).length; i++) { const a = err.attempts[i];
       await logAiCall(ctx.supabase, {
         userId: ctx.userId, scanId: ctx.scanId, kind: 'enrich', role: 'estrazione',
         reason: 'scheda da fonte ammessa', provider: a.provider, model: a.model,
         ms: a.latencyMs, ok: a.ok, error: a.error || null,
         inputTokens: a.inputTokens, outputTokens: a.outputTokens,
+        reservationId: i === 0 ? aiReservationId : null,
       });
     }
     if (err?.budgetBlocked) {
