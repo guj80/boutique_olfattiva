@@ -12,12 +12,9 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import { apiFetch } from '@/lib/api-fetch';
 import { useAura } from './AuraProvider';
-import { normalizeFamily } from '@/lib/families';
-import { formatPerfumeNote } from '@/lib/dictionary';
-import { SimiliCards, similiKey, similiUrls, type SimiliCardData } from './SimiliCards';
+import { SimiliCards, similiKey, type SimiliCardData } from './SimiliCards';
 
 /* ------------------------------------------------------------------ */
 /* Tipi & Costanti                                                     */
@@ -28,6 +25,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   simili?: SimiliCardData[];
+  camilla?: any;
 }
 
 function readSimili(value: unknown): SimiliCardData[] | undefined {
@@ -74,7 +72,18 @@ const REQUEST_TIMEOUT_MS = 28000;
 const FAB_BOTTOM_OFFSET_PX = 82 + 24;
 
 const QUICK_CHIPS: QuickChip[] = [
+  { id:'cerca', label:'Cerca', prompt:'cerca ', mode:'prefill', icon:'search' },
+  { id:'foto', label:'Foto', prompt:'__foto__', mode:'send', icon:'search' },
+  { id:'link', label:'Link', prompt:'https://', mode:'prefill', icon:'search' },
+  { id:'barcode', label:'Barcode', prompt:'', mode:'prefill', icon:'search' },
+  { id:'importa', label:'Importa maison', prompt:'importa maison ', mode:'prefill', icon:'search' },
+  { id:'note', label:'Note', prompt:'note di ', mode:'prefill', icon:'search' },
   { id:'simili', label:'Simili a…', prompt:'simili a ', mode:'prefill', icon:'search' },
+  { id:'trittico', label:'Trittico', prompt:'trittico', mode:'send', icon:'search' },
+  { id:'gusto', label:'Gusto', prompt:'consiglia dal mio gusto', mode:'send', icon:'search' },
+  { id:'collezione', label:'Collezione', prompt:'collezione', mode:'send', icon:'search' },
+  { id:'wishlist', label:'Wishlist', prompt:'wishlist', mode:'send', icon:'search' },
+  { id:'segnala', label:'Segnala', prompt:'segnala ', mode:'prefill', icon:'search' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -97,7 +106,7 @@ function renderChipIcon(kind: QuickChip['icon'], color: string) {
 /* Componente                                                          */
 /* ------------------------------------------------------------------ */
 
-export function Oracolo() {
+export function Camilla() {
   const pathname = usePathname() ?? '';
   const isAuthRoute = pathname.startsWith('/login') || pathname.startsWith('/signup');
 
@@ -120,6 +129,7 @@ export function Oracolo() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const photoRef = useRef<HTMLInputElement | null>(null);
 
   messagesRef.current = messages;
 
@@ -187,7 +197,7 @@ export function Oracolo() {
   /* ---------- invio / risposta ---------- */
 
   const requestReply = useCallback(
-    async (history: ChatMessage[]) => {
+    async (history: ChatMessage[], payload?: any) => {
       const rid = ++requestId.current;
       setThinking(true);
       setError(null);
@@ -196,19 +206,17 @@ export function Oracolo() {
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
       try {
-        const res = await apiFetch('/api/oracolo', {
+        const res = await apiFetch('/api/camilla', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            messages: history
-              .slice(-MAX_HISTORY)
-              .map(({ role, content }) => ({ role, content })),
+          body: JSON.stringify(payload || {
+            text: [...history].reverse().find((m) => m.role === 'user')?.content || '',
           }),
           signal: controller.signal,
         });
         const data: unknown = await res.json().catch(() => null);
 
-        if (!res.ok) {
+        if (!res.ok && !(data && typeof data === 'object' && typeof (data as any).reply === 'string')) {
           throw new Error(readErrorMessage(data) ?? 'CAMILLA non è raggiungibile. Riprova.');
         }
         const reply =
@@ -219,13 +227,20 @@ export function Oracolo() {
         if (rid !== requestId.current) return;
 
         idCounter.current += 1;
-        const simili =
-          data && typeof data === 'object'
-            ? readSimili((data as Record<string, unknown>).simili)
-            : undefined;
+        const camilla: any = data && typeof data === 'object' ? data : null;
+        const rawItems = camilla?.items || camilla?.candidates || [];
+        const simili = readSimili(rawItems.map((c: any) => ({
+          brand: c.brand, nome: c.name || c.nome,
+          motivo: c.explanation?.reason || c.reason || c.motivo || (c.missing?.length ? `Manca: ${c.missing.join(', ')}` : 'Scheda da confermare.'),
+          concentrazione: c.concentration || c.concentrazione, anno: c.year || c.anno,
+          url: c.url || c.source?.url, famiglia_raw: c.family,
+          note_testa: c.notes?.levels?.testa?.italian?.join(', '),
+          note_cuore: c.notes?.levels?.cuore?.italian?.join(', '),
+          note_fondo: c.notes?.levels?.fondo?.italian?.join(', '),
+        })));
         setMessages((prev) => [
           ...prev,
-          { id: `a-${idCounter.current}`, role: 'assistant', content: reply.trim(), simili },
+          { id: `a-${idCounter.current}`, role: 'assistant', content: reply.trim(), simili, camilla },
         ]);
       } catch (err) {
         if (rid !== requestId.current) return;
@@ -262,66 +277,31 @@ export function Oracolo() {
     [thinking, requestReply]
   );
 
+  const sendPayload = useCallback((label: string, payload: any) => {
+    if (thinking) return;
+    idCounter.current += 1;
+    const next: ChatMessage[] = [...messagesRef.current,
+      { id: `u-${idCounter.current}`, role: 'user', content: label }];
+    setMessages(next); setDraft('');
+    void requestReply(next, payload);
+  }, [thinking, requestReply]);
+
   const addSimiliToRadar = useCallback(async (item: SimiliCardData) => {
     const key = similiKey(item);
-    setAddingKey(key);
-    setFailedKey(null);
-    try {
-      const testa = formatPerfumeNote(item.note_testa);
-      const cuore = formatPerfumeNote(item.note_cuore);
-      const fondo = formatPerfumeNote(item.note_fondo);
-      const base: Record<string, unknown> = {
-        nome: item.nome,
-        brand: item.brand,
-        concentrazione: item.concentrazione || null,
-        famiglia_olfattiva: normalizeFamily(item.famiglia_raw),
-        naso: item.naso || null,
-        note_testa: testa,
-        note_cuore: cuore,
-        note_fondo: fondo,
-        note_olfattive: [testa, cuore, fondo].filter(Boolean).join(', '),
-        valutazione_stelle: null,
-        voto_complessita: null,
-        voto_longevita: null,
-        voto_scia: null,
-        voto_proiezione: null,
-        formato_ml: null,
-        stagione_ideale: null,
-        occasione_ideale: null,
-        stato: 'radar',
-      };
-      const links = similiUrls(item);
-      let { error: err } = await supabase.from('profumi').insert([{ ...base, ...links }]);
-      if (err && Object.keys(links).length > 0) {
-        ({ error: err } = await supabase.from('profumi').insert([base]));
-      }
-      if (err) {
-        ({ error: err } = await supabase.from('profumi').insert([
-          {
-            nome: base.nome,
-            brand: base.brand,
-            concentrazione: base.concentrazione,
-            famiglia_olfattiva: base.famiglia_olfattiva,
-            note_olfattive: base.note_olfattive,
-            valutazione_stelle: null,
-            voto_complessita: null,
-            formato_ml: null,
-            stato: 'radar',
-          },
-        ]));
-      }
-      if (err) throw err;
-      setAddedKeys((prev) => new Set(prev).add(key));
-    } catch {
-      setFailedKey(key);
-    } finally {
-      setAddingKey(null);
-    }
-  }, []);
+    sendPayload(`wishlist ${item.brand} ${item.nome}`, {
+      text: 'wishlist',
+      candidate: { brand: item.brand, name: item.nome, concentration: item.concentrazione,
+        family: item.famiglia_raw, url: item.url,
+        topNotes: item.note_testa, middleNotes: item.note_cuore, baseNotes: item.note_fondo,
+        source: { type: 'camilla', url: item.url } },
+    });
+    setAddedKeys((prev) => new Set(prev).add(key));
+  }, [sendPayload]);
 
   const handleChipClick = useCallback(
     (chip: QuickChip) => {
       if (thinking) return;
+      if (chip.id === 'foto') { photoRef.current?.click(); return; }
       if (chip.mode === 'send') {
         sendMessage(chip.prompt);
       } else {
@@ -435,7 +415,7 @@ export function Oracolo() {
                   style={{ color: aura.primary }}
                   className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.24em]"
                 >
-                  Simili
+                  Tutte le funzioni IA
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -469,9 +449,9 @@ export function Oracolo() {
                 {messages.length === 0 && !thinking && (
                   <div className="space-y-6 py-8 text-center">
                     <div className="space-y-2">
-                      <p className="font-serif text-3xl text-[#F6EFE4]">Simili</p>
+                      <p className="font-serif text-3xl text-[#F6EFE4]">CAMILLA</p>
                       <p className="mx-auto max-w-md text-sm leading-relaxed text-[#B8A9C9]">
-                        Scrivi maison e nome.
+                        Cerca, scanner foto/link/barcode, importa, note, simili, Trittico, gusto, collezione, wishlist o segnala.
                       </p>
                     </div>
 
@@ -546,6 +526,14 @@ export function Oracolo() {
                   )
                 )}
 
+                {messages.length > 0 && messages[messages.length - 1].camilla?.confirmation && !thinking && (
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => sendPayload('Conferma', { confirmationToken: messages[messages.length - 1].camilla.confirmation.token })}
+                      className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-black">Conferma</button>
+                    <button type="button" onClick={() => setMessages((prev) => [...prev, { id: `a-${++idCounter.current}`, role: 'assistant', content: 'Annullato. Nessuna scrittura.' }])}
+                      className="rounded-full border border-white/20 px-4 py-2 text-xs text-white">Annulla</button>
+                  </div>
+                )}
                 {thinking && (
                   <div className="flex items-start gap-3" role="status" aria-label="CAMILLA sta pensando">
                     <span
@@ -600,6 +588,18 @@ export function Oracolo() {
             </div>
 
             {/* Barra chip rapidi + Input */}
+            <input ref={photoRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
+              aria-label="Foto etichetta per CAMILLA"
+              onChange={(e) => {
+                const file = e.target.files?.[0]; e.target.value = '';
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => sendPayload('Foto etichetta', {
+                  text: 'scanner foto',
+                  attachment: { type: 'photo', imageBase64: String(reader.result || ''), mimeType: file.type },
+                });
+                reader.readAsDataURL(file);
+              }} />
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -643,7 +643,7 @@ export function Oracolo() {
                         sendMessage(draft);
                       }
                     }}
-                    placeholder="simili a Maison Nome"
+                    placeholder="Cerca, simili a…, importa maison…, segnala…"
                     aria-label="Scrivi un messaggio a CAMILLA"
                     style={{ borderColor: `${aura.primary}40` }}
                     className="min-w-0 flex-1 rounded-full border bg-[#161024] px-5 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/50 focus:outline-none"
