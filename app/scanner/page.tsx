@@ -67,6 +67,7 @@ type PhotoCandidate = {
   note_originali?: { testa: string | null; cuore: string | null; fondo: string | null; lineari: string | null };
   noteStato?: 'verificate' | 'mancanti';
   noteFonte?: { host: string; tipo: string };
+  foto?: { url: string; fonte: string; fonteUrl: string; host: string; diritto: string; registrata_il: string } | null;
   brandDalCatalogo?: boolean;
   conflittoConcentrazione?: boolean;
 };
@@ -92,6 +93,7 @@ function textOrNull(v: unknown): string | null {
 }
 
 const SCANNER_HISTORY_KEY = 'atelier_lg_scanner_history_v1';
+const SCANNER_CACHE_KEY = 'boutique_candidati_cache_v1';
 
 const PURE_FAMILIES = [
   'Agrumata',
@@ -142,13 +144,9 @@ function declaredSourceLabel(rawUrl: string): string | null {
 }
 
 function linkErrorMessage(rawUrl: string, serverMessage?: string): string {
-  const declared = declaredSourceLabel(rawUrl);
-  if (declared) {
-    return `${declared} non è fonte ufficiale per la verifica: solo riferimento personale dichiarato. Usa link casa/rivenditore autorizzato o Ricerca.`;
-  }
   return (
     serverMessage?.trim() ||
-    'Link non verificato: serve https della casa o di un rivenditore autorizzato, oppure usa Ricerca.'
+    'Link non verificato: serve https casa, rivenditore, Fragrantica o Parfumo.'
   );
 }
 
@@ -205,6 +203,7 @@ export default function ScannerPage() {
   const [identitySource, setIdentitySource] = useState('');
   const [identityMode, setIdentityMode] = useState<'name'|'photo'|'url'>('name');
   const [confirmingCandidateId, setConfirmingCandidateId] = useState<string | null>(null);
+  const [enriching, setEnriching] = useState(false);
   const [detectedVariants, setDetectedVariants] = useState<string[]>([]);
   const [modelSource, setModelSource] = useState<string>('');
   const [sourceLinks, setSourceLinks] = useState<{
@@ -394,7 +393,7 @@ export default function ScannerPage() {
     return {brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:null,famiglia_olfattiva:null,naso:null,
       note_testa:textOrNull(candidate.note_testa),note_cuore:textOrNull(candidate.note_cuore),note_fondo:textOrNull(candidate.note_fondo),
       note_olfattive:textOrNull(candidate.note)||[candidate.note_testa,candidate.note_cuore,candidate.note_fondo].filter(Boolean).join(', ')||null,
-      descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:null,note_mouche:'',note_pelle:''};
+      descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:candidate.foto?.url||null,note_mouche:'',note_pelle:''};
   }
   function candidateHasNotes(candidate?: PhotoCandidate | null): boolean {
     return Boolean(candidate && (candidate.note_testa || candidate.note_cuore || candidate.note_fondo || candidate.note));
@@ -406,7 +405,7 @@ export default function ScannerPage() {
   ) {
     if (!overridePayload) {
       if (mode === 'url' && !inputUrl.trim()) {
-        setLinkError('Incolla il link https della casa o di un rivenditore autorizzato.');
+        setLinkError('Incolla link https casa, rivenditore, Fragrantica o Parfumo.');
         return;
       }
       if (mode === 'name' && !inputName.trim()) {
@@ -570,18 +569,53 @@ export default function ScannerPage() {
     setExtracting(true); setDraft(null); setPhotoIdentity(null); setPhotoCandidates(null); setIdentityState(null);
     if (sourceMode === 'url') setLinkError(null);
     setIdentityMode(sourceMode);
+    const applyData=(data:any,finale=true)=>{
+      setPhotoIdentity(data.identita || null);
+      setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0,6) : []);
+      setIdentityState(data.stato || 'nessuno');
+      if (finale && ((data.stato || 'nessuno') === 'nessuno' || data.stato === 'sconosciuto')) {
+        setSegnalazione({ tipo: 'nessun_candidato', azione: sourceMode, query: [data.identita?.brand_leggibile, data.identita?.nome_leggibile].filter(Boolean).join(' ') || String(payload.queryName || payload.query || ''), errore: data.motivoStato || '', candidati: [] });
+      } else if (finale) setSegnalazione(null);
+      setIdentityReason(data.motivoStato || '');
+      setIdentitySource(data.source?.label || '');
+    };
     try {
+      // Manuale progressivo automatico: catalogo subito, poi note/foto
+      // Fragrantica/Parfumo senza secondo passaggio per l'utente.
+      if (sourceMode==='name') {
+        const cacheKey=String(payload.queryName||`${payload.brand||''} ${payload.nome||''}`).trim().toLowerCase();
+        try{
+          const cache=JSON.parse(window.localStorage.getItem(SCANNER_CACHE_KEY)||'{}');
+          const hit=cache[cacheKey];
+          if(hit&&Date.now()-hit.at<24*60*60*1000&&Array.isArray(hit.data?.candidati)){
+            applyData({...hit.data,motivoStato:'Anteprima da cache locale; aggiorno in automatico.'},false);
+          }
+        }catch{}
+        const firstRes=await apiFetch('/api/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,phase:'catalog'})});
+        const first=await firstRes.json().catch(()=>null);
+        if(!firstRes.ok) throw new Error(first?.error||'Prova non riuscita.');
+        applyData(first,false); setExtracting(false); setEnriching(true);
+        try{
+          const res=await apiFetch('/api/identity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+          const data=await res.json().catch(()=>null);
+          if(!res.ok) throw new Error(data?.error||'Arricchimento non riuscito.');
+          applyData(data,true);
+          try{
+            const cache=JSON.parse(window.localStorage.getItem(SCANNER_CACHE_KEY)||'{}');
+            cache[cacheKey]={at:Date.now(),data};
+            const entries=Object.entries(cache).sort((a:any,b:any)=>b[1].at-a[1].at).slice(0,20);
+            window.localStorage.setItem(SCANNER_CACHE_KEY,JSON.stringify(Object.fromEntries(entries)));
+          }catch{}
+        }catch(enrichErr:any){
+          setIdentityReason('Catalogo pronto. Note/foto non arrivate entro timeout: puoi confermare o segnalare.');
+          if(!first.candidati?.length) setSegnalazione({tipo:'nessun_candidato',azione:sourceMode,query:String(payload.queryName||''),errore:enrichErr?.message||'',candidati:[]});
+        }finally{setEnriching(false);}
+        return;
+      }
       const res = await apiFetch('/api/identity', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
       const data = await res.json().catch(()=>null);
       if (!res.ok) throw new Error(data?.error || 'Prova non riuscita.');
-      setPhotoIdentity(data.identita || null);
-      setPhotoCandidates(Array.isArray(data.candidati) ? data.candidati.slice(0,3) : []);
-      setIdentityState(data.stato || 'nessuno');
-      if ((data.stato || 'nessuno') === 'nessuno' || data.stato === 'sconosciuto') {
-        setSegnalazione({ tipo: 'nessun_candidato', azione: sourceMode, query: [data.identita?.brand_leggibile, data.identita?.nome_leggibile].filter(Boolean).join(' ') || String(payload.name || payload.query || ''), errore: data.motivoStato || '', candidati: [] });
-      } else setSegnalazione(null);
-      setIdentityReason(data.motivoStato || '');
-      setIdentitySource(data.source?.label || '');
+      applyData(data,true);
     } catch(err:any){
       if (sourceMode === 'url') {
         setLinkError(linkErrorMessage(String(payload.url || ''), err?.message));
@@ -599,15 +633,31 @@ export default function ScannerPage() {
       if (candidate.source==='web'&&candidate.url&&(candidate.sourceType==='casa'||candidate.sourceType==='rivenditore')) {
         // Fuori catalogo da fonte ammessa: scheda dalla pagina, gate esistente.
         await runExtraction({url:candidate.url,confermaCandidato:true},{keepPhotoCandidates:true,candidate});
-      } else if (candidate.source==='web') {
-        // Riferimento personale dichiarato: scheda provvisoria needs_review,
-        // solo identità confermata, nessuna nota copiata o inventata.
-        setDraft({brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:null,famiglia_olfattiva:null,naso:null,note_testa:null,note_cuore:null,note_fondo:null,note_olfattive:null,descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:null,note_mouche:'',note_pelle:''});
+      } else if (candidate.source==='web' && candidate.sourceType==='riferimento-personale' && candidate.url && identityMode==='url') {
+        const res=await apiFetch('/api/import-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:candidate.url,conferma:true})});
+        const data=await res.json().catch(()=>null);
+        if(!res.ok && res.status!==409) throw new Error(data?.error||'Salvataggio bozza non riuscito.');
+        setDraft(candidateDraft(candidate));
+        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url:null});
         setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
-        setModelSource('provvisoria needs_review · riferimento personale dichiarato');
-        showToast('Scheda provvisoria: identità da riferimento personale, note da fonte ufficiale o a mano.');
+        setModelSource('bozza da verificare salvata · riferimento personale');
+        showToast(res.status===409?'Già presente: nessun duplicato. Scheda pronta da verificare.':'Bozza salvata da verificare, con note/foto e provenienza.');
+      } else if (candidate.source==='web') {
+        // Riferimento personale: anteprima già completa note/foto, bozza
+        // da verificare, diritti uso personale/quarantena multiutente.
+        setDraft(candidateDraft(candidate));
+        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url||null:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url||null:null});
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource('bozza da verificare · riferimento personale dichiarato');
+        showToast('Bozza pronta: note e foto con provenienza, verifica prima di salvare.');
+      } else if (candidateHasNotes(candidate) || candidate.foto) {
+        setDraft(candidateDraft(candidate));
+        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url||null:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url||null:null});
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource('catalogo + note/foto parallele con provenienza');
+        showToast('Scheda pronta in un unico passaggio: verifica e salva.');
       } else {
-        await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true});
+        await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true,candidate});
       }
     } finally { setConfirmingCandidateId(null); }
   }
@@ -626,7 +676,7 @@ export default function ScannerPage() {
     }
     if(mode==='url'){
       const rawUrl = inputUrl.trim();
-      if(!rawUrl){setLinkError('Incolla il link https della casa o di un rivenditore autorizzato.');return;}
+      if(!rawUrl){setLinkError('Incolla link https casa, rivenditore, Fragrantica o Parfumo.');return;}
       let parsed: URL | null = null;
       try { parsed = new URL(rawUrl); } catch { parsed = null; }
       if(!parsed || parsed.protocol !== 'https:'){
@@ -1094,7 +1144,7 @@ export default function ScannerPage() {
               htmlFor="scanner-link"
               className="block font-mono text-[11px] uppercase tracking-wider text-[#B8A9C9]"
             >
-              Link casa o rivenditore autorizzato · zero IA
+              Link casa, rivenditore, Fragrantica o Parfumo
             </label>
             <div className="flex flex-col sm:flex-row gap-3">
               <input
@@ -1108,7 +1158,7 @@ export default function ScannerPage() {
                   setInputUrl(e.target.value);
                   if (linkError) setLinkError(null);
                 }}
-                placeholder="https://..."
+                placeholder="https://www.fragrantica.com/... oppure Parfumo"
                 aria-invalid={linkError ? true : undefined}
                 aria-describedby={linkError ? "scanner-link-error" : undefined}
                 className={`min-h-[48px] flex-1 rounded-[16px] border bg-[#140D1C] px-4 py-3 text-sm text-[#F6EFE4] placeholder:text-[#B8A9C9]/45 focus:outline-none ${
@@ -1154,6 +1204,7 @@ export default function ScannerPage() {
               <h2 className="break-words text-base font-semibold text-[#F6EFE4]">{identityMode==='name'?'Ricerca':identityMode==='url'?'Dal link':'Letto'}: {[photoIdentity?.brand_leggibile,photoIdentity?.nome_leggibile].filter(Boolean).join(' — ')||'nome non letto'}</h2>
               <p className="text-xs text-[#B8A9C9]">{photoIdentity?.concentrazione_leggibile||'concentrazione non dichiarata'}{photoIdentity?.formato_ml_leggibile?` · ${photoIdentity.formato_ml_leggibile} ml`:''} · {identityReason}</p>
               {identitySource&&<p className="text-[11px] text-[#B8A9C9]/80">{identitySource}. Niente salvato.</p>}
+            {enriching&&<p className="text-[11px] font-semibold text-amber-200">Note e foto in arrivo automatico…</p>}
             </div>
           </div>
           {photoCandidates.length===0?(
@@ -1162,17 +1213,18 @@ export default function ScannerPage() {
             <ul className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#140D1C]">
               {photoCandidates.slice(0,3).map(c=>(
                 <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                  {c.foto?.url&&<img src={c.foto.url} alt={`Bottiglia ${c.brand} ${c.nome}`} loading="lazy" className="h-20 w-14 shrink-0 rounded-lg bg-white/5 object-contain" />}
                   <div className="min-w-0 flex-1">
                     <p className="break-words text-sm font-semibold text-[#F6EFE4]">{c.brand} — {c.nome}</p>
                     <p className="break-words text-[11px] leading-relaxed text-[#B8A9C9]">{c.concentrazione||'concentrazione non dichiarata'}{c.anno?` · ${c.anno}`:''} · {c.motivo}</p>
-                    {c.source==='web'&&(
+                    {(c.source==='web'||c.noteStato||c.foto)&&(
                       c.noteStato==='verificate'&& (c.note_testa||c.note_cuore||c.note_fondo||c.note) ? (
                         <div className="mt-1 space-y-0.5 text-[12px] leading-relaxed text-[#F6EFE4]">
                           {c.note_testa&&<p><span className="text-[#B8A9C9]">Testa:</span> {c.note_testa}</p>}
                           {c.note_cuore&&<p><span className="text-[#B8A9C9]">Cuore:</span> {c.note_cuore}</p>}
                           {c.note_fondo&&<p><span className="text-[#B8A9C9]">Fondo:</span> {c.note_fondo}</p>}
                           {c.note&&<p><span className="text-[#B8A9C9]">Note:</span> {c.note}</p>}
-                          <p className="text-[11px] text-[#B8A9C9]">Fonte note: {c.sourceType==='casa'?'casa':c.sourceType==='rivenditore'?'rivenditore':'riferimento'} · {c.noteFonte?.host||c.host||''}</p>
+                          <p className="text-[11px] text-[#B8A9C9]">Fonte: {c.sourceType==='casa'?'casa':c.sourceType==='rivenditore'?'rivenditore':'riferimento personale'} · {c.noteFonte?.host||c.host||''}{c.foto?' · foto uso personale, quarantena multiutente':''}</p>
                           {(c.note_originali?.testa||c.note_originali?.cuore||c.note_originali?.fondo||c.note_originali?.lineari)&&(
                             <p className="break-words text-[11px] text-[#B8A9C9]/80">Originale: {[c.note_originali?.testa,c.note_originali?.cuore,c.note_originali?.fondo,c.note_originali?.lineari].filter(Boolean).join(' · ')}</p>
                           )}

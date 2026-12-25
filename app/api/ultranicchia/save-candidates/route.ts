@@ -179,7 +179,10 @@ export async function POST(req: Request) {
         perfumes_id: perfumesId, host_ufficiale_verificato_server: gate.host_ufficiale_verificato_server,
         fonte_tipo: gate.fonte.tipo, fonti: fontiValide, diritti_quarantena: gate.diritti_quarantena, redirect_non_verificato: gate.redirect_non_verificato,
         evidenza: text(c?.evidenza) || null, url_finale: officialHttps(c?.url_finale || c?.finalUrl) || fonteUrl,
-        foto: null, foto_diritto: 'nessuna foto importata senza diritto registrato',
+        foto: (c?.foto?.url && officialHttps(c.foto.url) && text(c.foto.diritto))
+          ? { url: officialHttps(c.foto.url), fonte: text(c.foto.fonte) || null, fonteUrl: officialHttps(c.foto.fonteUrl) || fonteUrl, diritto: text(c.foto.diritto), registrata_il: text(c.foto.registrata_il) || ora }
+          : null,
+        foto_diritto: (c?.foto?.url && text(c.foto.diritto)) ? text(c.foto.diritto) : 'nessuna foto importata senza diritto registrato',
         bozza_identita: identityOnly, promuovibile: false, provenance,
         note_originali: noteOriginali, note_stato: identityOnly ? 'mancanti' : 'verificate',
       }];

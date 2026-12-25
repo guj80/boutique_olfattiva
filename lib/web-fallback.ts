@@ -15,6 +15,7 @@ import { parseAllowedLink, RETAILER_HOSTS, officialHostForBrand } from './source
 import { tavilySearch, hasTavilyKey, type WebSearchResult } from './web-search';
 import { fetchDeclaredPage } from './import-fetch';
 import { applyCandidateNotes, type NoteOriginali } from './note-parser.mjs';
+import { classifyReferenceLink, parseReferencePage } from './reference-link.mjs';
 
 export type WebSourceType = 'casa' | 'rivenditore' | 'riferimento-personale';
 export interface WebCandidate extends Omit<CatalogCandidate, 'source'> {
@@ -31,9 +32,10 @@ export interface WebCandidate extends Omit<CatalogCandidate, 'source'> {
   note_originali?: NoteOriginali;
   noteStato?: 'verificate' | 'mancanti';
   noteFonte?: { host: string; tipo: string };
+  foto?: { url: string; fonte: string; fonteUrl: string; host: string; diritto: string; registrata_il: string } | null;
 }
 
-const REFERENCE_HOSTS = ['fragrantica.com', 'parfumo.com'];
+const REFERENCE_HOSTS = ['fragrantica.com', 'fragrantica.it', 'parfumo.com', 'parfumo.net'];
 const OFFICIAL_HOSTS = [
   'lorenzopazzaglia.com','borntostandout.com','nasomatto.com','ortoparisi.com','xerjoff.com',
   'ex-nihilo-paris.com','stephanehumbertlucas.com','pekji.com','francescabianchiperfumes.com',
@@ -321,7 +323,7 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
           ? `fuori catalogo, rivenditore autorizzato ${host}`
           : `fuori catalogo, riferimento personale dichiarato ${host} (non ufficiale)`,
       differenze: sourceType === 'riferimento-personale'
-        ? ['fonte non ufficiale: scheda provvisoria needs_review, diritti in quarantena, note non copiate']
+        ? ['fonte non ufficiale: uso personale dichiarato, diritti in quarantena multiutente']
         : ['non nel DB: conferma tu, note dalla pagina fonte'],
       note_testa: null, note_cuore: null, note_fondo: null, note: null,
       note_originali: { testa: null, cuore: null, fondo: null, lineari: null },
@@ -373,36 +375,62 @@ export interface WebFallbackOutcome {
  * Cerca fuori catalogo. Il chiamante applica tetti ai_calls PRIMA e
  * registra la chiamata DOPO: qui solo la ricerca su domini ammessi.
  */
-export async function searchWebFallback(query: string, brandHint: string): Promise<WebFallbackOutcome> {
+const WEB_CACHE = new Map<string, { at: number; value: WebFallbackOutcome }>();
+export async function searchWebFallback(query: string, brandHint: string, timeoutMs = 4500): Promise<WebFallbackOutcome> {
+  const cacheKey = `${foldPerfumeText(brandHint)}::${foldPerfumeText(query)}`;
+  const cached = WEB_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < 30 * 60 * 1000) {
+    return { ...cached.value, candidati: cached.value.candidati.map((c) => ({ ...c })), chiamateWeb: 0, motivo: `${cached.value.motivo} Cache 30 minuti.` };
+  }
   if (!hasTavilyKey()) return { candidati: [], chiamateWeb: 0, motivo: 'Ricerca web non configurata: nessun fallback fuori catalogo.' };
   const res = await tavilySearch(`"${query}" perfume`, {
-    maxResults: 10, includeDomains: webFallbackDomains(brandHint), timeoutMs: 7000,
+    maxResults: 10, includeDomains: webFallbackDomains(brandHint), timeoutMs,
   });
   if (!res) return { candidati: [], chiamateWeb: 1, motivo: 'Ricerca web fuori catalogo senza risultati ammessi.' };
-  const candidati = await enrichWebCandidates(webResultsToCandidates(res.results, query));
-  return {
+  const candidati = await enrichWebCandidates(webResultsToCandidates(res.results, query), 3500);
+  const outcome = {
     candidati, chiamateWeb: 1,
     motivo: candidati.length
-      ? 'Non nel DB: ipotesi fuori catalogo con provenienza, conferma tua.'
-      : 'Ricerca web fuori catalogo senza identità verificabile.',
+      ? 'Ipotesi web con provenienza, conferma tua.'
+      : 'Ricerca web senza identità verificabile.',
   };
+  if (candidati.length) WEB_CACHE.set(cacheKey, { at: Date.now(), value: outcome });
+  return outcome;
 }
 
 /**
- * Ogni candidato casa/rivenditore viene arricchito PRIMA della conferma
- * leggendo la pagina ammessa (fetchDeclaredPage, SSRF esistente) e
- * parsando le note dichiarate. Riferimento personale: pagina non letta
- * per le note, mancanti dichiarate. Fetch fallito = mancanti, mai
- * note inventate o scheda vuota presentata utile.
+ * Arricchimento parallelo prima dell'unica conferma: casa/rivenditore e
+ * Fragrantica/Parfumo (note tradotte/armonizzate + foto bottiglia uso
+ * personale quarantena). Timeout breve per candidato: fetch fallito =
+ * note/foto mancanti dichiarate, mai invenzioni o attesa due step.
  */
-export async function enrichWebCandidates(candidati: WebCandidate[]): Promise<WebCandidate[]> {
+export async function enrichWebCandidates(candidati: WebCandidate[], timeoutMs = 3500): Promise<WebCandidate[]> {
   return Promise.all(candidati.map(async (c) => {
-    if (c.sourceType === 'riferimento-personale') return applyCandidateNotes(c, null);
     try {
-      const page = await fetchDeclaredPage(c.url, c.host, 6000);
-      return applyCandidateNotes(c, page.ok ? page.text : null);
+      if (c.sourceType === 'riferimento-personale') {
+        const link = classifyReferenceLink(c.url);
+        if (!link.ok || !link.domain) return { ...applyCandidateNotes(c, null), foto: null };
+        const page = await fetchDeclaredPage(link.url!, link.domain, timeoutMs);
+        const preview = parseReferencePage(link, page.ok ? page.text : '');
+        const base = (c.differenze || []).filter((d) => !/note non copiate/i.test(d));
+        return {
+          ...c,
+          brand: preview.brand || c.brand, nome: preview.nome || c.nome,
+          concentrazione: preview.concentrazione || c.concentrazione,
+          anno: preview.anno || c.anno,
+          note_testa: preview.note_testa, note_cuore: preview.note_cuore,
+          note_fondo: preview.note_fondo, note: preview.note,
+          note_originali: preview.note_originali, noteStato: preview.noteStato,
+          noteFonte: { host: c.host, tipo: c.sourceType }, foto: preview.foto,
+          differenze: [...base, ...preview.differenze,
+            ...(page.ok ? [] : ['pagina riferimento non letta entro timeout: anteprima da link'])],
+        };
+      }
+      const page = await fetchDeclaredPage(c.url, c.host, timeoutMs);
+      return { ...applyCandidateNotes(c, page.ok ? page.text : null), foto: null };
     } catch {
-      return applyCandidateNotes(c, null);
+      return { ...applyCandidateNotes(c, null), foto: null,
+        differenze: [...(c.differenze || []), 'arricchimento note/foto non riuscito entro timeout'] };
     }
   }));
 }
