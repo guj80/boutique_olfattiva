@@ -1,0 +1,32 @@
+      order by md5('boutique-prossimi4x5000-v17-20261225:'||id::text)) as rn
+  from classificato c
+  where not exists (select 1 from esclusi e where e.id=c.id)
+
+),
+controlli as (
+  select
+    (select count(*) from public.perfumes) as catalogo,
+    (select count(*) from public.boutique_note_staging) as staging_righe,
+    (select count(distinct perfume_id)
+       from public.boutique_note_staging) as staging_id,
+    (select count(*) from campione) as campione_righe,
+    (select count(distinct id) from campione) as campione_id,
+    (select count(*) from campione c
+       join public.boutique_note_staging s on s.perfume_id=c.id)
+      as overlap_campione_staging,
+    (select count(*) from esclusi) as esclusi_righe,
+    (select md5(string_agg(id::text,',' order by id)) from esclusi)
+      as esclusi_md5,
+    (select md5(string_agg(id::text,',' order by id)) from campione)
+      as campione_md5,
+    (select count(*) from numerato
+       where strato_pool='identita_ambigue_parziali') as identita_residue
+),
+selezionati as (
+  select *,
+    case strato_pool
+      when 'standard' then case when rn<=2845 then 3 when rn<=5690 then 4
+                                when rn<=8534 then 5 else 6 end
+      when 'speciali_lunghi' then case when rn<=1326 then 3
+                                when rn<=2652 then 4 when rn<=3978 then 5
+                                else 6 end

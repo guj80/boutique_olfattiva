@@ -1,0 +1,26 @@
+(48062),(48189),(48207),(48265),(48364),(48377),(48656),(48732),(48757),(49033),(49415),(49608),
+(49638),(49805),(50398),(50452),(50567),(50738),(50929),(51202),(51247),(51372),(51509),(51669),
+(51798),(51896),(52005),(52220),(52274),(52470),(52487),(52555),(52780),(52793),(53228),(53409),
+(54031),(54547),(54597),(54636),(54909),(54994),(55033),(55170),(55276),(55325),(55671),(55762),
+(55829),(56332),(56375),(56387),(56709),(56870),(57108),(57232),(57329),(57390),(57524),(57531),
+(57555),(58662),(58678),(58806),(58914),(58985),(59086),(59118)
+),
+esclusi as (
+  select perfume_id as id from public.boutique_note_staging
+  union select id from campione
+),
+livelli as (
+  select id, 'testa' as livello, top_notes as testo from public.perfumes
+  union all select id, 'cuore', middle_notes from public.perfumes
+  union all select id, 'fondo', base_notes from public.perfumes
+), termini as (
+  select id, livello, btrim(grezzo, E' \t\r\n.') as termine,
+    btrim(regexp_replace(
+        translate(lower(btrim(grezzo, E' \t\r\n.')),
+                  'àáâäèéêëìíîïòóôöùúûüçñ','aaaaeeeeiiiioooouuuucn'),
+        '[^a-z0-9''() -]+', ' ', 'g'), ' -') as chiave
+  from livelli,
+       lateral regexp_split_to_table(coalesce(testo,''), E'[,;|•·\n\r]') as grezzo
+  where btrim(grezzo, E' \t\r\n.') <> ''
+), per_profumo as (
+  select id, count(*) as n_termini, count(distinct livello) as livelli_pieni,

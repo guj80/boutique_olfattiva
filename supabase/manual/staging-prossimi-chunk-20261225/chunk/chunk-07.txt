@@ -1,0 +1,27 @@
+    case strato when 'standard' then 1 when 'speciali_lunghi' then 2
+      when 'alias_sensibili' then 3 when 'senza_note_null' then 4
+      when 'sentinella' then 5 end as quota_ord,
+    count(*) over (partition by lotto_num, strato) as selezionati_strato,
+    count(*) over (partition by lotto_num) as selezionati_lotto,
+    count(*) over () as selezionati_totale
+  from selezionati
+)
+select row_number() over (partition by lotto_num order by quota_ord, rn)
+         as posizione_lotto,
+  'lotto'||lotto_num||'-5000-v17-20261225' as lotto_atteso,
+  id, brand, name, concentration, release_year, main_accords,
+  top_notes, middle_notes, base_notes, url,
+  strato_pool, strato, quota_attesa, selezionati_strato,
+  popolazione_strato_pool, catalogo_righe,
+  (selezionati_totale=20000 and selezionati_lotto=5000
+   and selezionati_strato=quota_attesa
+   and popolazione_strato_pool=popolazione_attesa
+   and catalogo_righe=59324
+   and c.catalogo=59324 and c.staging_righe=16700 and c.staging_id=16700
+   and c.campione_righe=356 and c.campione_id=356
+   and c.overlap_campione_staging=0 and c.esclusi_righe=17056
+   and c.esclusi_md5='559395e45b8f61eee8ae1e0d38d387c3' and c.campione_md5='4d74665c3b6615c671da1a6092b7d32b'
+   and c.identita_residue=0) as gate_ok
+from con_quote cross join controlli c
+order by lotto_num, quota_ord, rn;
+rollback;

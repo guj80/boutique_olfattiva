@@ -1,0 +1,27 @@
+    bool_or(chiave in ('ambra','ash','cassia','cedro','currant','garofano',
+                       'maple','marigold','muschio','pepe','pepper',
+                       'peppercorn','peppercorns')) as alias_sensibile,
+    string_agg(termine,' ' order by livello,termine) as termini_testo
+  from termini group by id
+), base as (
+  select p.id,p.brand,p.name,p.concentration,p.release_year,
+    p.main_accords::text as main_accords,p.top_notes,p.middle_notes,
+    p.base_notes,p.url, coalesce(t.n_termini,0) as n_termini,
+    coalesce(t.livelli_pieni,0) as livelli_pieni,
+    coalesce(t.alias_sensibile,false) as alias_sensibile,
+    coalesce(p.brand,'')||' '||coalesce(p.name,'')||' '||
+      coalesce(t.termini_testo,'') as grezzo,
+    (select count(*) from public.perfumes) as catalogo_righe
+  from public.perfumes p left join per_profumo t on t.id=p.id
+), classificato as (
+  select *, case
+      when n_termini=0 then 'senza_note_null'
+      when alias_sensibile then 'alias_sensibili'
+      when octet_length(grezzo)>length(grezzo) or length(grezzo)>220
+        then 'speciali_lunghi'
+      when livelli_pieni<3 then 'identita_ambigue_parziali'
+      else 'standard' end as strato_pool
+  from base
+), numerato as (
+  select *, count(*) over (partition by strato_pool) as popolazione_strato_pool,
+    row_number() over (partition by strato_pool
