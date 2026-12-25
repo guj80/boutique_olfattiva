@@ -26,21 +26,23 @@ function envCap(name: string): number | null {
 // Contatori in memoria: freno se ai_calls non risponde e memoria delle
 // chiamate gia registrate da questa istanza (mai sommati al DB: si prende
 // il massimo, cosi la stessa chiamata non conta due volte).
-export type BudgetScope = 'ai' | 'web' | 'benchmark';
+export type BudgetScope = 'ai' | 'web';
 const WEB_KIND = 'identity-web-fallback';
-export const BENCHMARK_WEB_KIND = 'identity-web-benchmark';
-const memUsers = new Map<string, { day: string; dayCalls: number; webDayCalls: number; benchmarkDayCalls: number; scans: Map<string, number> }>();
-let memGlobal = { day: dayKey(), calls: 0, webCalls: 0, benchmarkCalls: 0 };
+// Storico benchmark temporaneo rimosso: le righe gia registrate non
+// devono consumare il tetto IA generativa.
+const HISTORICAL_BENCHMARK_KIND = 'identity-web-benchmark';
+const memUsers = new Map<string, { day: string; dayCalls: number; webDayCalls: number; scans: Map<string, number> }>();
+let memGlobal = { day: dayKey(), calls: 0, webCalls: 0 };
 const pending: Array<{ userId: string; scanId: string; at: number; scope: BudgetScope }> = [];
 
 function memUser(userId: string) {
   const d = dayKey();
   let e = memUsers.get(userId);
   if (!e || e.day !== d) {
-    e = { day: d, dayCalls: 0, webDayCalls: 0, benchmarkDayCalls: 0, scans: new Map() };
+    e = { day: d, dayCalls: 0, webDayCalls: 0, scans: new Map() };
     memUsers.set(userId, e);
   }
-  if (memGlobal.day !== d) memGlobal = { day: d, calls: 0, webCalls: 0, benchmarkCalls: 0 };
+  if (memGlobal.day !== d) memGlobal = { day: d, calls: 0, webCalls: 0 };
   return e;
 }
 function prunePending() {
@@ -56,25 +58,18 @@ export async function checkAiBudget(
   scanId: string,
   opts?: { maxScanCalls?: number; scope?: BudgetScope }
 ): Promise<AiBudget> {
-  // Web fallback (Tavily) e IA generativa hanno tetti separati: un
-  // benchmark di ricerca non deve bloccare foto/estrazione, e viceversa.
+  // Web fallback (Tavily) e IA generativa hanno tetti separati.
   // Il tetto web e' piu' alto perche' la ricerca a mano fuori catalogo
   // e' il percorso normale, non l'eccezione (reset giornaliero UTC).
-  const scope: BudgetScope = opts?.scope === 'web' || opts?.scope === 'benchmark' ? opts.scope : 'ai';
+  const scope: BudgetScope = opts?.scope === 'web' ? 'web' : 'ai';
   const maxScan = Math.max(1, Math.floor(opts?.maxScanCalls ?? 2));
-  // Benchmark temporaneo: budget proprio limitato (48/giorno utente e
-  // globale = un rerun completo), separato da web produzione e IA.
-  const maxUserDay = scope === 'benchmark'
-    ? envNum('BENCHMARK_WEB_DAILY_CALL_CAP', 48)
-    : scope === 'web' ? envNum('WEB_DAILY_CALL_CAP', 100) : envNum('AI_DAILY_CALL_CAP', 60);
-  const maxGlobalDay = scope === 'benchmark'
-    ? envNum('BENCHMARK_WEB_GLOBAL_DAILY_CALL_CAP', 48)
-    : scope === 'web' ? envNum('WEB_GLOBAL_DAILY_CALL_CAP', 100) : envNum('AI_GLOBAL_DAILY_CALL_CAP', 60);
+  const maxUserDay = scope === 'web' ? envNum('WEB_DAILY_CALL_CAP', 100) : envNum('AI_DAILY_CALL_CAP', 60);
+  const maxGlobalDay = scope === 'web' ? envNum('WEB_GLOBAL_DAILY_CALL_CAP', 100) : envNum('AI_GLOBAL_DAILY_CALL_CAP', 60);
   prunePending();
   const e = memUser(userId);
   let scanCalls = e.scans.get(scanId) || 0;
-  let dayCalls = scope === 'benchmark' ? e.benchmarkDayCalls : scope === 'web' ? e.webDayCalls : e.dayCalls;
-  let globalDayCalls = scope === 'benchmark' ? memGlobal.benchmarkCalls : scope === 'web' ? memGlobal.webCalls : memGlobal.calls;
+  let dayCalls = scope === 'web' ? e.webDayCalls : e.dayCalls;
+  let globalDayCalls = scope === 'web' ? memGlobal.webCalls : memGlobal.calls;
   let ledger: AiBudget['ledger'] = 'memoria';
 
   if (supabase) {
@@ -84,9 +79,9 @@ export async function checkAiBudget(
         Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
       ).toISOString();
       const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-      const kindFilter = (q: any) => scope === 'benchmark'
-        ? q.eq('kind', BENCHMARK_WEB_KIND)
-        : scope === 'web' ? q.eq('kind', WEB_KIND) : q.neq('kind', WEB_KIND).neq('kind', BENCHMARK_WEB_KIND);
+      const kindFilter = (q: any) => scope === 'web'
+        ? q.eq('kind', WEB_KIND)
+        : q.neq('kind', WEB_KIND).neq('kind', HISTORICAL_BENCHMARK_KIND);
       const [scan, userDay, globalDay, month] = await Promise.all([
         kindFilter(supabase.from('ai_calls').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('scan_id', scanId)),
         kindFilter(supabase.from('ai_calls').select('estimated_cost', { count: 'exact' }).eq('user_id', userId).gte('created_at', dayStart).limit(500)),
@@ -149,14 +144,13 @@ export async function logAiCall(
   }
 ): Promise<boolean> {
   prunePending();
-  const rowScope: BudgetScope = row.kind === BENCHMARK_WEB_KIND ? 'benchmark' : row.kind === WEB_KIND ? 'web' : 'ai';
+  const rowScope: BudgetScope = row.kind === WEB_KIND ? 'web' : 'ai';
   const idx = pending.findIndex((p) => p.userId === row.userId && p.scanId === row.scanId && p.scope === rowScope);
   if (idx >= 0) pending.splice(idx, 1);
   if (row.userId) {
     const e = memUser(row.userId);
-    if (row.kind === BENCHMARK_WEB_KIND) { e.benchmarkDayCalls++; memGlobal.benchmarkCalls++; }
-    else if (row.kind === WEB_KIND) { e.webDayCalls++; memGlobal.webCalls++; }
-    else { e.dayCalls++; memGlobal.calls++; }
+    if (row.kind === WEB_KIND) { e.webDayCalls++; memGlobal.webCalls++; }
+    else if (row.kind !== HISTORICAL_BENCHMARK_KIND) { e.dayCalls++; memGlobal.calls++; }
     if (row.scanId) e.scans.set(row.scanId, (e.scans.get(row.scanId) || 0) + 1);
   }
   if (!supabase) return false;

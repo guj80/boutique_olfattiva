@@ -164,13 +164,15 @@ export function webResultsToCandidates(results: WebSearchResult[], query: string
     if (host.startsWith('news.') || pathSegs.some((s) => NEWS_SEGMENTS.has(s))) continue;
     // Campioni/formati prova e pagine campaign non sono identità prodotto,
     // salvo richiesta esplicita nella query.
-    const resultTokens = extractSearchTokens(`${r.url.replace(/[-_/.]/g, ' ')} ${r.title || ''}`);
+    // Token grezzi senza tetto: extractSearchTokens tronca a 8 e
+    // /eu_en/havana-tonka-campaign perderebbe proprio "campaign".
+    const resultTokens = new Set(foldPerfumeText(`${r.url} ${r.title || ''}`).split(' ').filter(Boolean));
     const queryAsksSample = queryTokens.some((t) => SAMPLE_TOKENS.has(t) || t === '2ml');
     const queryAsksCampaign = queryTokens.some((t) => CAMPAIGN_TOKENS.has(t));
-    const isSample = resultTokens.some((t) => SAMPLE_TOKENS.has(t) || t === '2ml' || t === '1ml')
+    const isSample = [...resultTokens].some((t) => SAMPLE_TOKENS.has(t) || t === '2ml' || t === '1ml')
       || /\b(?:1[.,]5|2)\s*ml\b/.test(`${r.url} ${r.title || ''}`.toLowerCase().replace(/[-_]/g, ' '));
     if (isSample && !queryAsksSample) continue;
-    if (resultTokens.some((t) => CAMPAIGN_TOKENS.has(t)) && !queryAsksCampaign) continue;
+    if ([...resultTokens].some((t) => CAMPAIGN_TOKENS.has(t)) && !queryAsksCampaign) continue;
     const allowed = parseAllowedLink(r.url);
     const reference = allowed.ok ? null : parseReferenceSlug(r.url);
     let brand = '', nome = '', sourceType: WebSourceType;
