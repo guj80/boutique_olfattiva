@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/potenziamenti.test.mjs scripts/trittico.test.mjs scripts/provenienza.test.mjs scripts/ai-funzionalita.test.mjs scripts/import-brand.test.mjs scripts/import-staging-auth.test.mjs scripts/segnalazione.test.mjs scripts/web-cap.test.mjs scripts/note-candidati.test.mjs scripts/import-link.test.mjs"
+    "test": "node --test scripts/potenziamenti.test.mjs scripts/trittico.test.mjs scripts/provenienza.test.mjs scripts/ai-funzionalita.test.mjs scripts/import-brand.test.mjs scripts/import-staging-auth.test.mjs scripts/segnalazione.test.mjs scripts/web-cap.test.mjs scripts/note-candidati.test.mjs scripts/import-link.test.mjs scripts/copy-essenziale.test.mjs"
   },
   "dependencies": {
     "framer-motion": "^11.11.17",

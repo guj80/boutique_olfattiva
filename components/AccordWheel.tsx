@@ -423,7 +423,7 @@ export function AccordWheel({
     }
     return {
       left: 'Nessun legame',
-      right: 'Soglia',
+      right: 'Intensità',
       badge: 'Riduci filtro',
     };
   }, [
@@ -954,11 +954,11 @@ export function AccordWheel({
               </div>
             )}
 
-            {/* Slider Soglia Minima + Ordinamento */}
+            {/* Slider Intensità Minima + Ordinamento */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#B8A9C9]">
-                  Soglia minima
+                  Intensità minima
                 </span>
                 <span className="font-mono text-xs font-bold text-[#F6EFE4]">
                   {effectiveMinWeight}

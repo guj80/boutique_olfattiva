@@ -41,7 +41,7 @@ test('screenshot: Fugazzi Angel Dust query libera trova esatto, omonimo dichiara
   assert.equal(r.candidati[0].nome, 'Angel Dust');
   assert.ok(r.candidati[0].score >= 86);
   const arcana = r.candidati.find((c) => c.brand === 'Arcana Wildcraft');
-  if (arcana) assert.match(arcana.motivo + arcana.differenze.join(' '), /maison diversa/);
+  if (arcana) assert.match(arcana.motivo + arcana.differenze.join(' '), /[Mm]aison diversa/);
   assert.notEqual(r.stato, 'nessuno');
 });
 
@@ -248,7 +248,7 @@ test('concentrazione richiesta, catalogo ignoto: sotto la variante certa, differ
   ], 'Dior', 'Sauvage', 'Eau de Toilette');
   assert.equal(r.candidati[0].concentrazione, 'Eau de Toilette');
   const ignoto = r.candidati.find((c) => !c.concentrazione);
-  if (ignoto) assert.match(ignoto.differenze.join(' '), /non dichiarata/);
+  if (ignoto) assert.match(ignoto.differenze.join(' '), /da confermare/);
 });
 test('adiacente extract nome/link: resolver trova accento, typo ancora, nome comune', async () => {
   const out = mkdtempSync(join(tmpdir(), 'resolver-'));

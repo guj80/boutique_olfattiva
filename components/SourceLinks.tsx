@@ -17,13 +17,14 @@ interface Props {
  */
 export function SourceLinks({ brand, nome, urls, color }: Props) {
   const links = buildSourceLinks({ brand, nome, ...(urls || {}) });
+  if (!links.length) return null;
   return (
     <nav
-      aria-label="Fonti esterne"
+      aria-label="Fonte"
       className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/5 pt-2.5"
     >
       <span className="font-mono text-[9px] uppercase tracking-widest text-[#B8A9C9]/60">
-        Fonti
+        Fonte
       </span>
       {links.map((l) => (
         <a

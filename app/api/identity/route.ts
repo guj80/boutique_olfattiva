@@ -29,7 +29,7 @@ export async function POST(req:Request){
     const brand=clean(body.brand,80), nome=clean(body.nome,80)||query;
     if(nome.length<2) return NextResponse.json({error:'Scrivi maison e nome, o almeno il nome.'},{status:400});
     identita={brand_leggibile:brand||null,nome_leggibile:nome,concentrazione_leggibile:clean(body.concentration,60)||canonicalConcentration(extractRequestedConcentrationHint(nome))||null,formato_ml_leggibile:null,testo_letto:query||nome};
-    source={type:'manual',label:'Ricerca a mano, zero IA'};
+    source={type:'manual',label:'Maison e nome'};
   } else if(mode==='url'){
     const rawUrl=clean(body.url,2048);
     const reference=classifyReferenceLink(rawUrl);
@@ -39,7 +39,7 @@ export async function POST(req:Request){
       try{const page=await fetchDeclaredPage(reference.url!,reference.domain,4500);pageOk=page.ok;preview=parseReferencePage(reference,page.ok?page.text:'');}catch{}
       if(!preview.brand||!preview.nome) return NextResponse.json({error:'Scheda non leggibile dal link: controlla che sia la pagina del profumo.',source:reference},{status:422});
       const candidate={id:`web-riferimento-${foldPerfumeText(preview.brand).replace(/\s/g,'-')}-${foldPerfumeText(preview.nome).replace(/\s/g,'-')}`,source:'web',sourceType:'riferimento-personale',url:reference.url,host:reference.host,brand:preview.brand,nome:preview.nome,concentrazione:preview.concentrazione,anno:preview.anno,score:95,motivo:`dal link ${reference.source}, uso personale dichiarato`,differenze:[...preview.differenze,...(pageOk?[]:['pagina non letta entro timeout: anteprima da link'])],note_testa:preview.note_testa,note_cuore:preview.note_cuore,note_fondo:preview.note_fondo,note:preview.note,note_originali:preview.note_originali,noteStato:preview.noteStato,noteFonte:{host:reference.host,tipo:'riferimento-personale'},foto:preview.foto,brandDalCatalogo:false,conflittoConcentrazione:false};
-      return response({scanId,mode,identita:{brand_leggibile:preview.brand,nome_leggibile:preview.nome,concentrazione_leggibile:preview.concentrazione,formato_ml_leggibile:null,testo_letto:preview.nome},candidati:[candidate],stato:'plausibile',motivoStato:`Anteprima da ${reference.source}: conferma tua, bozza da verificare.`,source:{type:'url',sourceType:'riferimento-personale',host:reference.host,label:`${reference.source} · uso personale dichiarato`,url:reference.url},tentativi:[],chiamateIa:0,chiamateWeb:0,ledger});
+      return response({scanId,mode,identita:{brand_leggibile:preview.brand,nome_leggibile:preview.nome,concentrazione_leggibile:preview.concentrazione,formato_ml_leggibile:null,testo_letto:preview.nome},candidati:[candidate],stato:'plausibile',motivoStato:'Da confermare.',source:{type:'url',sourceType:'riferimento-personale',host:reference.host,label:reference.source,url:reference.url},tentativi:[],chiamateIa:0,chiamateWeb:0,ledger});
     }
     const link=parseAllowedLink(rawUrl);
     if(!link.ok) return NextResponse.json({error:link.reason,source:link},{status:422});
@@ -54,7 +54,7 @@ export async function POST(req:Request){
     }});
     attempts=result.attempts; identita=result.identity;
     if(!identita&&budgetReason&&attempts.length===0) return NextResponse.json({error:budgetReason,scanId,ledger},{status:429});
-    source={type:'photo',label:result.hedgeUsed?'Foto, ripiego tecnico dichiarato':'Foto, lettura etichetta'};
+    source={type:'photo',label:'Foto'};
     if(identita?.nome_leggibile){
       let found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile,identita.concentrazione_leggibile);
       // Arbitro solo plausibile con almeno due grafie precise da distinguere.
@@ -76,7 +76,7 @@ export async function POST(req:Request){
       return response({scanId,mode,identita,candidati:found.candidati,stato:found.stato,motivoStato:found.motivoStato,source,tentativi:attempts,chiamateIa:attempts.length,ledger});
     }
     for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:'nessuno'});
-    return response({scanId,mode,identita,candidati:[],stato:'nessuno',motivoStato:identita?'Nome non letto: riprova o cerca a mano.':'Etichetta non letta: riprova o cerca a mano.',source,tentativi:attempts,chiamateIa:attempts.length,ledger});
+    return response({scanId,mode,identita,candidati:[],stato:'nessuno',motivoStato:'Etichetta non letta. Riprova o cerca per nome.',source,tentativi:attempts,chiamateIa:attempts.length,ledger});
   }
   // Ricerca manuale in parallelo, una sola anteprima: catalogo e web
   // (casa/rivenditori + Fragrantica/Parfumo note/foto) partono insieme.
@@ -91,11 +91,11 @@ export async function POST(req:Request){
     const webPromise=(async()=>{
       const budget=await checkAiBudget(supabase,userId,scanId,{scope:'web'});
       ledger=budget.ledger;
-      if(!budget.ok) return {candidati:[],chiamateWeb:0,motivo:'limite giornaliero ricerca web raggiunto',bloccato:true};
+      if(!budget.ok) return {candidati:[],chiamateWeb:0,motivo:'Non verificabile ora.',bloccato:true};
       const t0=Date.now();
       const web=await Promise.race([
         searchWebFallback(query,identita.brand_leggibile||query.split(' ')[0]||'',4500),
-        new Promise<any>((resolve)=>setTimeout(()=>resolve({candidati:[],chiamateWeb:1,motivo:'ricerca web oltre timeout',timeout:true}),8000)),
+        new Promise<any>((resolve)=>setTimeout(()=>resolve({candidati:[],chiamateWeb:1,motivo:'Non verificabile ora.',timeout:true}),8000)),
       ]);
       await logAiCall(supabase,{userId,scanId,kind:'identity-web-fallback',role:'altro',reason:'ricerca manuale parallela note/foto',provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':'nessuno'});
       return web;
@@ -124,8 +124,8 @@ export async function POST(req:Request){
     if(fuoriEsatto&&!top.some((c:any)=>sameIdentity(c,fuoriEsatto))&&top.length) top[top.length-1]=fuoriEsatto;
     const stato=top.length?(found.stato==='forte'&&top[0].source!=='web'?'forte':'plausibile'):(web.bloccato||web.timeout||web.chiamateWeb===0?'sconosciuto':'nessuno');
     const motivo=top.length
-      ? 'Catalogo e web in parallelo: note/foto con provenienza, conferma tua.'
-      : stato==='sconosciuto'?'Non verificabile ora: ricerca web non disponibile o oltre timeout. Non vuol dire assente.':found.motivoStato;
+      ? 'Scegli la creazione.'
+      : stato==='sconosciuto'?'Non verificabile ora.':found.motivoStato;
     return response({scanId,mode,identita,candidati:top,stato,motivoStato:motivo,source:{type:'manual',label:'Catalogo + web paralleli, Fragrantica/Parfumo uso personale'},tentativi:[],chiamateIa:0,chiamateWeb:web.chiamateWeb,ledger});
   }
   const found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile||'',identita.concentrazione_leggibile);

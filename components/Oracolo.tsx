@@ -388,7 +388,7 @@ export function Oracolo() {
             key="camilla-fab"
             type="button"
             onClick={openSheet}
-            aria-label="Apri CAMILLA, strumenti deterministici"
+            aria-label="Apri CAMILLA"
             title="CAMILLA"
             initial={{ opacity: 0, scale: prefersReducedMotion ? 1 : 0.6 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -414,7 +414,7 @@ export function Oracolo() {
             key="camilla-sheet"
             role="dialog"
             aria-modal="true"
-            aria-label="CAMILLA, strumenti deterministici"
+            aria-label="CAMILLA"
             {...sheetMotion}
             style={{ backgroundColor: '#140D1C' }}
             className="fixed inset-0 z-[70] flex h-[100dvh] flex-col text-[#F6EFE4]"
@@ -435,7 +435,7 @@ export function Oracolo() {
                   style={{ color: aura.primary }}
                   className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.24em]"
                 >
-                  Strumenti deterministici
+                  Simili
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -469,10 +469,9 @@ export function Oracolo() {
                 {messages.length === 0 && !thinking && (
                   <div className="space-y-6 py-8 text-center">
                     <div className="space-y-2">
-                      <p className="font-serif text-3xl text-[#F6EFE4]">Simili dal catalogo</p>
+                      <p className="font-serif text-3xl text-[#F6EFE4]">Simili</p>
                       <p className="mx-auto max-w-md text-sm leading-relaxed text-[#B8A9C9]">
-                        Strumenti deterministici sul catalogo. Nessuna risposta generata.
-                        Scrivi maison e nome del profumo di partenza.
+                        Scrivi maison e nome.
                       </p>
                     </div>
 

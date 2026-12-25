@@ -62,7 +62,7 @@ export async function POST(req: Request) {
     if (!seed) {
       return NextResponse.json({
         reply:
-          'Dimmi il profumo di partenza con Maison e nome, per esempio: simili a "Xerjoff Naxos". Cerco solo nel catalogo reale, senza inventare alternative.',
+          'Scrivi maison e nome. Es. simili a "Xerjoff Naxos".',
       });
     }
     const mode: SimiliMode = /(stran|sorprend|insolit|non banal|divers)/i.test(message)
@@ -73,7 +73,7 @@ export async function POST(req: Request) {
       const found = await findSimilar(catalog, [seed], { mode, limit: 5, ownedItems: owned });
       if (found.seeds.length === 0) {
         return NextResponse.json({
-          reply: `Non ho trovato "${seed}" nel catalogo, quindi non propongo alternative inventate. Controlla Maison e nome, o cercalo nello Scanner.`,
+          reply: `"${seed}" non trovato. Controlla maison e nome.`,
         });
       }
       const seedLabel = found.seeds
@@ -81,11 +81,11 @@ export async function POST(req: Request) {
         .join('; ');
       if (found.results.length === 0) {
         return NextResponse.json({
-          reply: `Partendo da ${seedLabel}, nessun profumo del catalogo supera la soglia di somiglianza verificabile. Prova la modalita sorprendente o un altro punto di partenza.`,
+          reply: `Nessun simile per ${seedLabel}. Prova un altro profumo.`,
         });
       }
       return NextResponse.json({
-        reply: `Partendo da ${seedLabel} (${mode === 'sorprendimi' ? 'stessa anima, struttura diversa' : 'vicini'}), questi sono risultati reali dal catalogo con evidenza condivisa dichiarata nel motivo; ordine con penalita' popolarita' e diversita' maison, quindi il primo non e' necessariamente il piu' vicino in assoluto.`,
+        reply: `Simili a ${seedLabel}:`,
         simili: found.results.map((r: any) => ({
           brand: r.brand,
           nome: r.nome,
@@ -103,13 +103,13 @@ export async function POST(req: Request) {
       });
     } catch {
       return NextResponse.json({
-        reply: 'Il catalogo non e raggiungibile in questo momento; non propongo alternative a memoria.',
+        reply: 'Non riesco a cercare ora. Riprova.',
       });
     }
   }
 
   return NextResponse.json({
     reply:
-      'La chat libera e stata tagliata: niente risposte generate. Per scoprire profumi usa Scout (famiglia e note, solo catalogo), per una scheda usa lo Scanner per nome, link o foto, e qui chiedimi pure "simili a Maison Nome".',
+      'Chiedimi "simili a Maison Nome".',
   });
 }
