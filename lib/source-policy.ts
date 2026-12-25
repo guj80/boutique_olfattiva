@@ -21,8 +21,8 @@ const OFFICIAL: Record<string,string> = {
 // Match host esatto o sottodominio vero, mai sottostringa:
 // sephora.evil.com non e' un rivenditore, fragrantica.evil.com non passa.
 const RETAILERS = ['sephora.it','sephora.fr','sephora.com','sephora.de','sephora.es','douglas.it','douglas.de','douglas.fr','pinalli.it','luckyscent.com','jovoyparis.com','noseparis.com','bloomperfume.co.uk','mazzolari.com','olfattorio.com','profumix.com','50-ml.com','ausliebezumduft.de','essenza-nobile.de','firstinfragrance.com'];
-const REFERENCE = ['fragrantica.com','parfumo.com'];
-const BLOCKED = ['amazon.it','amazon.com','amazon.de','amazon.fr','amazon.es','amazon.co.uk','ebay.it','ebay.com','ebay.de','ebay.fr','ebay.es','ebay.co.uk','notino.it','notino.com','notino.de','notino.fr','notino.es','fragrantica.com','parfumo.com','basenotes.net','basenotes.com','wikipedia.org','youtube.com','instagram.com','facebook.com','tiktok.com','reddit.com','massoedition.com','ginembassy.com'];
+const REFERENCE = ['fragrantica.com','fragrantica.it','fragrantica.fr','fragrantica.es','fragrantica.de','fragrantica.pt','fragrantica.pl','parfumo.com','parfumo.net'];
+const BLOCKED = ['amazon.it','amazon.com','amazon.de','amazon.fr','amazon.es','amazon.co.uk','ebay.it','ebay.com','ebay.de','ebay.fr','ebay.es','ebay.co.uk','notino.it','notino.com','notino.de','notino.fr','notino.es','fragrantica.com','fragrantica.it','fragrantica.fr','fragrantica.es','fragrantica.de','fragrantica.pt','fragrantica.pl','parfumo.com','parfumo.net','basenotes.net','basenotes.com','wikipedia.org','youtube.com','instagram.com','facebook.com','tiktok.com','reddit.com','massoedition.com','ginembassy.com'];
 const KNOWN_LABELS = new Set(['parfumo','fragrantica','basenotes','wikipedia','sephora','douglas','pinalli','notino','amazon','ebay','luckyscent']);
 function hostMatches(host:string,domain:string){return host===domain||host.endsWith('.'+domain);}
 function isBlockedHost(host:string){
