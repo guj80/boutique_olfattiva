@@ -165,8 +165,13 @@ export async function POST(req: Request) {
       if (perfumesId !== null) seenPerfumesIds.add(perfumesId);
       const ora = new Date().toISOString();
       const tipoLivello = classe === 'identita' ? 'identita_senza_note' : gate.fonte.tipo === 'ufficiale' ? (classe === 'A' ? 'piramide_ufficiale_dichiarata' : 'piramide_parziale_dichiarata') : 'note_dichiarate_fonte_da_confermare';
-      const provenance = [['note_testa', noteTesta, tipoLivello], ['note_cuore', noteCuore, tipoLivello], ['note_fondo', noteFondo, tipoLivello], ['note_olfattive', noteGeneriche, 'note_dichiarate_senza_livelli']]
-        .filter(([, v]) => v).map(([campo, v, tipo]) => ({ campo, valori: String(v).split(',').map((x) => x.trim()).filter(Boolean), url: fonteUrl, tipo, rilevata_il: ora }));
+      // Faccia italiana armonizzata in valori; originale dichiarato
+      // conservato in valori_originali, mai fuso o inventato.
+      const originaliRaw = (c?.note_originali && typeof c.note_originali === 'object') ? c.note_originali : {};
+      const originaleDi = (k: string) => notesText(originaliRaw[k]).slice(0, 400) || null;
+      const noteOriginali = { testa: originaleDi('testa'), cuore: originaleDi('cuore'), fondo: originaleDi('fondo'), lineari: originaleDi('lineari') };
+      const provenance = [['note_testa', noteTesta, tipoLivello, noteOriginali.testa], ['note_cuore', noteCuore, tipoLivello, noteOriginali.cuore], ['note_fondo', noteFondo, tipoLivello, noteOriginali.fondo], ['note_olfattive', noteGeneriche, 'note_dichiarate_senza_livelli', noteOriginali.lineari]]
+        .filter(([, v]) => v).map(([campo, v, tipo, originale]) => ({ campo, valori: String(v).split(',').map((x) => x.trim()).filter(Boolean), valori_originali: originale ? String(originale).split(',').map((x) => x.trim()).filter(Boolean) : [], url: fonteUrl, tipo, rilevata_il: ora }));
       // fonte_dettagli lo costruisce il server: quello del client non entra
       // (provenance/classe/perfumes_id non sono autodichiarabili).
       const dettagli = [{
@@ -176,6 +181,7 @@ export async function POST(req: Request) {
         evidenza: text(c?.evidenza) || null, url_finale: officialHttps(c?.url_finale || c?.finalUrl) || fonteUrl,
         foto: null, foto_diritto: 'nessuna foto importata senza diritto registrato',
         bozza_identita: identityOnly, promuovibile: false, provenance,
+        note_originali: noteOriginali, note_stato: identityOnly ? 'mancanti' : 'verificate',
       }];
       rows.push({
         batch_id: stagingId, brand_input: cleanBrand, brand_canonico: cleanBrand, nome,

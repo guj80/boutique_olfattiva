@@ -60,6 +60,13 @@ type PhotoCandidate = {
   score: number;
   motivo: string;
   differenze?: string[];
+  note_testa?: string | null;
+  note_cuore?: string | null;
+  note_fondo?: string | null;
+  note?: string | null;
+  note_originali?: { testa: string | null; cuore: string | null; fondo: string | null; lineari: string | null };
+  noteStato?: 'verificate' | 'mancanti';
+  noteFonte?: { host: string; tipo: string };
   brandDalCatalogo?: boolean;
   conflittoConcentrazione?: boolean;
 };
@@ -381,9 +388,21 @@ export default function ScannerPage() {
     e.target.value = '';
   }
 
+  // Draft diretto dal candidato confermato: identita' e note verificate
+  // in pagina non si perdono se extract torna vuoto o fallisce.
+  function candidateDraft(candidate: PhotoCandidate): Partial<Profumo> {
+    return {brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:null,famiglia_olfattiva:null,naso:null,
+      note_testa:textOrNull(candidate.note_testa),note_cuore:textOrNull(candidate.note_cuore),note_fondo:textOrNull(candidate.note_fondo),
+      note_olfattive:textOrNull(candidate.note)||[candidate.note_testa,candidate.note_cuore,candidate.note_fondo].filter(Boolean).join(', ')||null,
+      descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:null,note_mouche:'',note_pelle:''};
+  }
+  function candidateHasNotes(candidate?: PhotoCandidate | null): boolean {
+    return Boolean(candidate && (candidate.note_testa || candidate.note_cuore || candidate.note_fondo || candidate.note));
+  }
+
   async function runExtraction(
     overridePayload?: Record<string, any>,
-    opts?: { keepPhotoCandidates?: boolean }
+    opts?: { keepPhotoCandidates?: boolean; candidate?: PhotoCandidate }
   ) {
     if (!overridePayload) {
       if (mode === 'url' && !inputUrl.trim()) {
@@ -458,6 +477,13 @@ export default function ScannerPage() {
       const extractedName = String(data.nome || '').trim();
 
       if (!extractedBrand && !extractedName) {
+        if (candidateHasNotes(opts?.candidate)) {
+          setDraft(candidateDraft(opts!.candidate!));
+          setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+          setModelSource('note verificate dal candidato · extract vuoto');
+          showToast('Scheda dalle note verificate del candidato: extract vuoto, niente perso.');
+          return;
+        }
         throw new Error(
           'Creazione non trovata con certezza. Prova a selezionarla dai suggerimenti o incolla il link ufficiale.'
         );
@@ -471,17 +497,23 @@ export default function ScannerPage() {
 
       // Mai immagini altrui da link o catalogo: solo flacone proprio gia in archivio.
 
-      const extractedConc = textOrNull(data.concentrazione);
+      // Concentrazione del candidato confermato resta distinta (EDP ≠
+      // Extrait); note del candidato riempiono extract vuoto.
+      const extractedConc = textOrNull(opts?.candidate?.concentrazione) || textOrNull(data.concentrazione);
+      const extractNotesEmpty = !textOrNull(data.note_testa) && !textOrNull(data.note_cuore)
+        && !textOrNull(data.note_fondo) && !textOrNull(data.note_olfattive) && !textOrNull(data.note_lineari);
+      const cand = extractNotesEmpty && candidateHasNotes(opts?.candidate) ? opts!.candidate! : null;
       const extractedDraft: Partial<Profumo> = {
-        nome: extractedName,
-        brand: extractedBrand,
+        nome: extractedName || opts?.candidate?.nome || '',
+        brand: extractedBrand || opts?.candidate?.brand || '',
         concentrazione: extractedConc,
         famiglia_olfattiva: textOrNull(data.famiglia_olfattiva),
         naso: textOrNull(data.naso),
-        note_testa: textOrNull(data.note_testa),
-        note_cuore: textOrNull(data.note_cuore),
-        note_fondo: textOrNull(data.note_fondo),
-        note_olfattive: textOrNull(data.note_olfattive),
+        note_testa: textOrNull(data.note_testa) || textOrNull(cand?.note_testa),
+        note_cuore: textOrNull(data.note_cuore) || textOrNull(cand?.note_cuore),
+        note_fondo: textOrNull(data.note_fondo) || textOrNull(cand?.note_fondo),
+        note_olfattive: textOrNull(data.note_olfattive) || textOrNull(data.note_lineari) || textOrNull(cand?.note)
+          || [cand?.note_testa, cand?.note_cuore, cand?.note_fondo].filter(Boolean).join(', ') || null,
         descrizione_ai: '',
         prezzo_stimato_euro: textOrNull(data.prezzo_stimato_euro),
         formato_ml: numOrNull(data.formato_ml),
@@ -517,7 +549,12 @@ export default function ScannerPage() {
           : 'Scheda tecnica acquisita.'
       );
     } catch (err: any) {
-      if (mode === 'url' && !overridePayload) {
+      if (candidateHasNotes(opts?.candidate)) {
+        setDraft(candidateDraft(opts!.candidate!));
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource('note verificate dal candidato · extract non riuscito');
+        showToast('Scheda dalle note verificate del candidato: niente perso.');
+      } else if (mode === 'url' && !overridePayload) {
         setLinkError(linkErrorMessage(inputUrl, err?.message));
       } else {
         showToast(err?.message || "Impossibile completare l'estrazione.", 'error');
@@ -561,7 +598,7 @@ export default function ScannerPage() {
     try {
       if (candidate.source==='web'&&candidate.url&&(candidate.sourceType==='casa'||candidate.sourceType==='rivenditore')) {
         // Fuori catalogo da fonte ammessa: scheda dalla pagina, gate esistente.
-        await runExtraction({url:candidate.url,confermaCandidato:true},{keepPhotoCandidates:true});
+        await runExtraction({url:candidate.url,confermaCandidato:true},{keepPhotoCandidates:true,candidate});
       } else if (candidate.source==='web') {
         // Riferimento personale dichiarato: scheda provvisoria needs_review,
         // solo identità confermata, nessuna nota copiata o inventata.
@@ -1128,7 +1165,23 @@ export default function ScannerPage() {
                   <div className="min-w-0 flex-1">
                     <p className="break-words text-sm font-semibold text-[#F6EFE4]">{c.brand} — {c.nome}</p>
                     <p className="break-words text-[11px] leading-relaxed text-[#B8A9C9]">{c.concentrazione||'concentrazione non dichiarata'}{c.anno?` · ${c.anno}`:''} · {c.motivo}</p>
-                    {(c.differenze||[]).map(d=><p key={d} className="text-[11px] text-amber-200/90">{d}</p>)}
+                    {c.source==='web'&&(
+                      c.noteStato==='verificate'&& (c.note_testa||c.note_cuore||c.note_fondo||c.note) ? (
+                        <div className="mt-1 space-y-0.5 text-[12px] leading-relaxed text-[#F6EFE4]">
+                          {c.note_testa&&<p><span className="text-[#B8A9C9]">Testa:</span> {c.note_testa}</p>}
+                          {c.note_cuore&&<p><span className="text-[#B8A9C9]">Cuore:</span> {c.note_cuore}</p>}
+                          {c.note_fondo&&<p><span className="text-[#B8A9C9]">Fondo:</span> {c.note_fondo}</p>}
+                          {c.note&&<p><span className="text-[#B8A9C9]">Note:</span> {c.note}</p>}
+                          <p className="text-[11px] text-[#B8A9C9]">Fonte note: {c.sourceType==='casa'?'casa':c.sourceType==='rivenditore'?'rivenditore':'riferimento'} · {c.noteFonte?.host||c.host||''}</p>
+                          {(c.note_originali?.testa||c.note_originali?.cuore||c.note_originali?.fondo||c.note_originali?.lineari)&&(
+                            <p className="break-words text-[11px] text-[#B8A9C9]/80">Originale: {[c.note_originali?.testa,c.note_originali?.cuore,c.note_originali?.fondo,c.note_originali?.lineari].filter(Boolean).join(' · ')}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-[12px] font-semibold text-amber-200">Note mancanti — da verificare</p>
+                      )
+                    )}
+                    {(c.differenze||[]).filter(d=>!/note verificate da|Note mancanti/.test(d)).map(d=><p key={d} className="text-[11px] text-amber-200/90">{d}</p>)}
                   </div>
                   <button type="button" disabled={extracting||confirmingCandidateId!==null} onClick={()=>void confirmCandidate(c)} style={{backgroundColor:aura.primary}} className="min-h-11 shrink-0 rounded-full px-4 text-xs font-bold text-[#140D1C] disabled:opacity-50">{confirmingCandidateId===c.id?'Attendi':'Conferma'}</button>
                 </li>))}
