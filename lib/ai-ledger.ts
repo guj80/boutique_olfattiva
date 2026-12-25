@@ -1,126 +1,132 @@
-// Registro e tetti per ogni chiamata esterna a consumo: IA, Tavily, Jina.
-// Il controllo avviene prima della chiamata e prenota il posto, cosi due
-// richieste parallele non superano il tetto. Costo sempre nullo finche i
-// prezzi dei provider non sono verificati: mai prezzi inventati.
+// Riserva atomica e registro per ogni chiamata esterna a consumo.
+//
+// Prima della chiamata: UNA rpc reserve_boutique_cap (migrazione
+// 20261225143000_caps_atomici, NON ancora applicata) che in una sola
+// transazione DB conta e prenota: web 100/giorno e IA 60/giorno, per
+// utente e globali, finestra 01:00-01:00 Europe/Rome, piu' tetto per
+// operazione (scan) per scope. I caps vivono nella funzione DB, non qui
+// e non in env: nessun override puo' alzarli dal codice.
+//
+// Fail-closed ovunque: client assente, utente/scan non UUID, rpc in
+// errore/timeout, risposta malformata, migrazione non applicata =
+// chiamata bloccata e stato "sconosciuto" a monte, mai "assente".
+// Niente contatori in memoria: tra istanze serverless non contano nulla.
+//
+// La riserva non si rimborsa: fallimento/timeout/log mancante consumano
+// quota comunque (il provider puo' averla consumata). Dopo la chiamata
+// logAiCall scrive l'audit in ai_calls e chiude la riserva; se l'audit
+// fallisce la quota resta consumata lo stesso.
+//
+// Scope: 'web' = Tavily/Jina a consumo, 'ai' = IA generativa
+// (Gemini/Groq). I fetch diretti di pagine dichiarate non passano di
+// qui (limite dichiarato in docs/caps-atomici.md).
+// Costo sempre null finche' i prezzi provider non sono verificati.
 export const AI_PRICE_TABLE_VERSION = 'prezzi-non-verificati-2026-12-21';
+export const WEB_DAILY_CAP = 100;
+export const AI_DAILY_CAP = 60;
 export type AiRole = 'primario' | 'arbitro' | 'groq_ripiego' | 'estrazione' | 'altro';
+export type BudgetScope = 'ai' | 'web';
 export interface AiBudget {
   ok: boolean;
   reason?: string;
+  reasonCode?: string;
+  /** Conteggi PRIMA di questa riserva, dalla stessa transazione. */
   scanCalls: number;
   dayCalls: number;
   globalDayCalls: number;
-  ledger: 'ai_calls' | 'memoria';
+  ledger: 'caps_db';
+  reservationId?: string;
+  windowStart?: string;
+  windowEnd?: string;
 }
 
-const dayKey = () => new Date().toISOString().slice(0, 10);
-function envNum(name: string, fallback: number): number {
-  const n = Number(process.env[name]);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
-}
-function envCap(name: string): number | null {
-  const n = Number(process.env[name]);
-  return Number.isFinite(n) && n > 0 ? n : null;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RPC_TIMEOUT_MS = 5000;
+const BLOCKED = 'Registro tetti non disponibile: tetto non verificabile, chiamata bloccata.';
+
+function blocked(reason: string, reasonCode: string): AiBudget {
+  return { ok: false, reason, reasonCode, scanCalls: 0, dayCalls: 0, globalDayCalls: 0, ledger: 'caps_db' };
 }
 
-// Contatori in memoria: freno se ai_calls non risponde e memoria delle
-// chiamate gia registrate da questa istanza (mai sommati al DB: si prende
-// il massimo, cosi la stessa chiamata non conta due volte).
-export type BudgetScope = 'ai' | 'web';
-const WEB_KIND = 'identity-web-fallback';
-// Storico benchmark temporaneo rimosso: le righe gia registrate non
-// devono consumare il tetto IA generativa.
-const HISTORICAL_BENCHMARK_KIND = 'identity-web-benchmark';
-const memUsers = new Map<string, { day: string; dayCalls: number; webDayCalls: number; scans: Map<string, number> }>();
-let memGlobal = { day: dayKey(), calls: 0, webCalls: 0 };
-const pending: Array<{ userId: string; scanId: string; at: number; scope: BudgetScope }> = [];
-
-function memUser(userId: string) {
-  const d = dayKey();
-  let e = memUsers.get(userId);
-  if (!e || e.day !== d) {
-    e = { day: d, dayCalls: 0, webDayCalls: 0, scans: new Map() };
-    memUsers.set(userId, e);
-  }
-  if (memGlobal.day !== d) memGlobal = { day: d, calls: 0, webCalls: 0 };
-  return e;
+/** Tetto costo env: assente = nessun tetto; presente ma invalido = blocco. */
+function envCostCap(name: string): { value: number | null; invalid: boolean } {
+  const raw = (process.env[name] || '').trim();
+  if (!raw) return { value: null, invalid: false };
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0
+    ? { value: n, invalid: false }
+    : { value: null, invalid: true };
 }
-function prunePending() {
-  const cutoff = Date.now() - 180_000;
-  for (let i = pending.length - 1; i >= 0; i--) {
-    if (pending[i].at < cutoff) pending.splice(i, 1);
-  }
+
+async function rpcWithTimeout(supabase: any, fn: string, args: Record<string, unknown>) {
+  // Timeout = blocco, ma la riserva puo' comunque essere committata lato
+  // DB dopo: quota consumata senza chiamata, direzione sicura.
+  return Promise.race([
+    supabase.rpc(fn, args),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('rpc timeout')), RPC_TIMEOUT_MS)),
+  ]) as Promise<{ data: any; error: any }>;
 }
 
 export async function checkAiBudget(
   supabase: any,
   userId: string,
   scanId: string,
-  opts?: { maxScanCalls?: number; scope?: BudgetScope }
+  opts?: { maxScanCalls?: number; scope?: BudgetScope; kind?: string; provider?: string }
 ): Promise<AiBudget> {
-  // Web fallback (Tavily) e IA generativa hanno tetti separati.
-  // Il tetto web e' piu' alto perche' la ricerca a mano fuori catalogo
-  // e' il percorso normale, non l'eccezione (reset giornaliero UTC).
   const scope: BudgetScope = opts?.scope === 'web' ? 'web' : 'ai';
-  const maxScan = Math.max(1, Math.floor(opts?.maxScanCalls ?? 2));
-  const maxUserDay = scope === 'web' ? envNum('WEB_DAILY_CALL_CAP', 100) : envNum('AI_DAILY_CALL_CAP', 60);
-  const maxGlobalDay = scope === 'web' ? envNum('WEB_GLOBAL_DAILY_CALL_CAP', 100) : envNum('AI_GLOBAL_DAILY_CALL_CAP', 60);
-  prunePending();
-  const e = memUser(userId);
-  let scanCalls = e.scans.get(scanId) || 0;
-  let dayCalls = scope === 'web' ? e.webDayCalls : e.dayCalls;
-  let globalDayCalls = scope === 'web' ? memGlobal.webCalls : memGlobal.calls;
-  let ledger: AiBudget['ledger'] = 'memoria';
+  const maxScan = opts?.maxScanCalls ?? 2;
+  if (!supabase || typeof supabase.rpc !== 'function')
+    return blocked(BLOCKED, 'ledger_unavailable');
+  if (!UUID_RE.test(userId || '') || !UUID_RE.test(scanId || ''))
+    return blocked('Identita non verificabile: chiamata bloccata.', 'invalid_identity');
+  if (!Number.isInteger(maxScan) || maxScan < 1 || maxScan > 10)
+    return blocked('Tetto per operazione non valido: chiamata bloccata.', 'invalid');
+  const dayCost = envCostCap('AI_DAILY_COST_CAP');
+  const monthCost = envCostCap('AI_MONTHLY_COST_CAP');
+  if (dayCost.invalid || monthCost.invalid)
+    return blocked('Configurazione tetti costo non valida: chiamata bloccata.', 'invalid_config');
 
-  if (supabase) {
-    try {
-      const now = new Date();
-      const dayStart = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-      ).toISOString();
-      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-      const kindFilter = (q: any) => scope === 'web'
-        ? q.eq('kind', WEB_KIND)
-        : q.neq('kind', WEB_KIND).neq('kind', HISTORICAL_BENCHMARK_KIND);
-      const [scan, userDay, globalDay, month] = await Promise.all([
-        kindFilter(supabase.from('ai_calls').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('scan_id', scanId)),
-        kindFilter(supabase.from('ai_calls').select('estimated_cost', { count: 'exact' }).eq('user_id', userId).gte('created_at', dayStart).limit(500)),
-        kindFilter(supabase.from('ai_calls').select('id', { count: 'exact', head: true }).gte('created_at', dayStart)),
-        supabase.from('ai_calls').select('estimated_cost').eq('user_id', userId).gte('created_at', monthStart).limit(2000),
-      ]);
-      if (!scan.error && !userDay.error && !globalDay.error && !month.error) {
-        ledger = 'ai_calls';
-        scanCalls = Math.max(scanCalls, scan.count || 0);
-        dayCalls = Math.max(dayCalls, userDay.count ?? (userDay.data || []).length);
-        globalDayCalls = Math.max(globalDayCalls, globalDay.count || 0);
-        const sum = (rows: any[]) => rows.reduce((a, r) => a + (Number(r.estimated_cost) || 0), 0);
-        const dayCap = envCap('AI_DAILY_COST_CAP');
-        const monthCap = envCap('AI_MONTHLY_COST_CAP');
-        const base = { scanCalls, dayCalls, globalDayCalls, ledger };
-        if (dayCap !== null && sum(userDay.data || []) >= dayCap)
-          return { ok: false, reason: 'Tetto costo giornaliero raggiunto.', ...base };
-        if (monthCap !== null && sum(month.data || []) >= monthCap)
-          return { ok: false, reason: 'Tetto costo mensile raggiunto.', ...base };
-      }
-    } catch { return { ok: false, reason: 'Registro chiamate non disponibile: tetto non verificabile, chiamata bloccata.', scanCalls, dayCalls, globalDayCalls, ledger }; }
-    if (ledger !== 'ai_calls') return { ok: false, reason: 'Registro chiamate non disponibile: tetto non verificabile, chiamata bloccata.', scanCalls, dayCalls, globalDayCalls, ledger };
+  let data: any;
+  try {
+    const res = await rpcWithTimeout(supabase, 'reserve_boutique_cap', {
+      p_scope: scope,
+      p_scan_id: scanId,
+      p_max_scan_calls: maxScan,
+      p_kind: opts?.kind || null,
+      p_provider: opts?.provider || null,
+      p_day_cost_cap: scope === 'ai' ? dayCost.value : null,
+      p_month_cost_cap: scope === 'ai' ? monthCost.value : null,
+    });
+    if (res.error) return blocked(BLOCKED, 'ledger_unavailable');
+    data = res.data;
+  } catch {
+    return blocked(BLOCKED, 'ledger_unavailable');
   }
 
-  const pendingScan = pending.filter((p) => p.userId === userId && p.scanId === scanId && p.scope === scope).length;
-  const pendingUser = pending.filter((p) => p.userId === userId && p.scope === scope).length;
-  scanCalls += pendingScan;
-  dayCalls += pendingUser;
-  globalDayCalls += pending.filter((p) => p.scope === scope).length;
-  const base = { scanCalls, dayCalls, globalDayCalls, ledger };
-  if (scanCalls >= maxScan)
-    return { ok: false, reason: 'Tetto di chiamate per questa operazione raggiunto.', ...base };
-  if (dayCalls >= maxUserDay)
-    return { ok: false, reason: 'Tetto giornaliero di chiamate raggiunto.', ...base };
-  if (globalDayCalls >= maxGlobalDay)
-    return { ok: false, reason: 'Tetto giornaliero globale di chiamate raggiunto.', ...base };
-
-  pending.push({ userId, scanId, at: Date.now(), scope });
-  return { ok: true, ...base };
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+  const scanCalls = num(data?.scan_calls);
+  const dayCalls = num(data?.day_calls);
+  const globalDayCalls = num(data?.global_day_calls);
+  if (!data || typeof data.ok !== 'boolean'
+      || scanCalls === null || dayCalls === null || globalDayCalls === null)
+    return blocked(BLOCKED, 'ledger_unavailable');
+  const base = {
+    scanCalls, dayCalls, globalDayCalls, ledger: 'caps_db' as const,
+    windowStart: typeof data.window_start === 'string' ? data.window_start : undefined,
+    windowEnd: typeof data.window_end === 'string' ? data.window_end : undefined,
+  };
+  if (!data.ok) {
+    return {
+      ok: false,
+      reason: typeof data.reason === 'string' && data.reason ? data.reason : BLOCKED,
+      reasonCode: typeof data.reason_code === 'string' ? data.reason_code : 'blocked',
+      ...base,
+    };
+  }
+  if (!UUID_RE.test(data.reservation_id || ''))
+    return blocked(BLOCKED, 'ledger_unavailable');
+  return { ok: true, reservationId: data.reservation_id, ...base };
 }
 
 export async function logAiCall(
@@ -141,55 +147,45 @@ export async function logAiCall(
     stateBefore?: string | null;
     stateAfter?: string | null;
     userChoice?: string | null;
+    reservationId?: string | null;
   }
 ): Promise<boolean> {
-  prunePending();
-  const rowScope: BudgetScope = row.kind === WEB_KIND ? 'web' : 'ai';
-  const idx = pending.findIndex((p) => p.userId === row.userId && p.scanId === row.scanId && p.scope === rowScope);
-  if (idx >= 0) pending.splice(idx, 1);
-  if (row.userId) {
-    const e = memUser(row.userId);
-    if (row.kind === WEB_KIND) { e.webDayCalls++; memGlobal.webCalls++; }
-    else if (row.kind !== HISTORICAL_BENCHMARK_KIND) { e.dayCalls++; memGlobal.calls++; }
-    if (row.scanId) e.scans.set(row.scanId, (e.scans.get(row.scanId) || 0) + 1);
-  }
   if (!supabase) return false;
   const tokensAvailable = Number.isFinite(row.inputTokens) || Number.isFinite(row.outputTokens);
-  const full = {
-    user_id: row.userId || null,
-    scan_id: row.scanId || null,
-    kind: row.kind,
-    role: row.role || 'altro',
-    reason: row.reason || null,
-    provider: row.provider,
-    model: row.model,
-    latency_ms: row.ms,
-    ok: row.ok,
-    error: row.error ? row.error.slice(0, 200) : null,
-    input_tokens: row.inputTokens ?? null,
-    output_tokens: row.outputTokens ?? null,
-    tokens_available: tokensAvailable,
-    estimated_cost: null,
-    price_table_version: AI_PRICE_TABLE_VERSION,
-    state_before: row.stateBefore || null,
-    state_after: row.stateAfter || null,
-    user_choice: row.userChoice || null,
-  };
+  let logged = false;
   try {
-    const { error } = await supabase.from('ai_calls').insert(full);
-    if (!error) return true;
-    const basic = {
-      user_id: full.user_id,
-      kind: full.kind,
-      provider: full.provider,
-      model: full.model,
-      latency_ms: full.latency_ms,
-      ok: full.ok,
-      error: full.error,
-    };
-    const retry = await supabase.from('ai_calls').insert(basic);
-    return !retry.error;
+    const { error } = await supabase.from('ai_calls').insert({
+      user_id: row.userId || null,
+      scan_id: row.scanId || null,
+      kind: row.kind,
+      role: row.role || 'altro',
+      reason: row.reason || null,
+      provider: row.provider,
+      model: row.model,
+      latency_ms: row.ms,
+      ok: row.ok,
+      error: row.error ? row.error.slice(0, 200) : null,
+      input_tokens: row.inputTokens ?? null,
+      output_tokens: row.outputTokens ?? null,
+      tokens_available: tokensAvailable,
+      estimated_cost: null,
+      price_table_version: AI_PRICE_TABLE_VERSION,
+      state_before: row.stateBefore || null,
+      state_after: row.stateAfter || null,
+      user_choice: row.userChoice || null,
+    });
+    logged = !error;
   } catch {
-    return false;
+    logged = false;
   }
+  // Chiusura audit best-effort: non libera quota in nessun caso.
+  if (row.reservationId && UUID_RE.test(row.reservationId)
+      && typeof supabase.rpc === 'function') {
+    try {
+      await rpcWithTimeout(supabase, 'complete_boutique_cap', {
+        p_reservation_id: row.reservationId,
+      });
+    } catch { /* quota gia' consumata: nulla da recuperare */ }
+  }
+  return logged;
 }

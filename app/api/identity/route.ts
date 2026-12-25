@@ -36,7 +36,7 @@ async function enrichIdentity(opts:{
     ? Promise.resolve(opts.foundOverride)
     : findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile||'',identita.concentrazione_leggibile);
   const webPromise=(async()=>{
-    const budget=await checkAiBudget(supabase,userId,scanId,{scope:'web'});
+    const budget=await checkAiBudget(supabase,userId,scanId,{scope:'web',maxScanCalls:1,kind:'identity-web-fallback',provider:'tavily'});
     ledger=budget.ledger;
     if(!budget.ok) return {candidati:[],chiamateWeb:0,motivo:'Non verificabile ora.',bloccato:true};
     const t0=Date.now();
@@ -44,7 +44,7 @@ async function enrichIdentity(opts:{
       searchWebFallback(query,identita.brand_leggibile||query.split(' ')[0]||'',4500),
       new Promise<any>((resolve)=>setTimeout(()=>resolve({candidati:[],chiamateWeb:1,motivo:'Non verificabile ora.',timeout:true}),8000)),
     ]);
-    await logAiCall(supabase,{userId,scanId,kind:'identity-web-fallback',role:'altro',reason:opts.motivoWeb,provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':'nessuno'});
+    await logAiCall(supabase,{userId,scanId,kind:'identity-web-fallback',role:'altro',reason:opts.motivoWeb,provider:'tavily',model:'search',ms:Date.now()-t0,ok:web.chiamateWeb>0,stateAfter:web.candidati.length?'plausibile':'nessuno',reservationId:budget.reservationId||null});
     return web;
   })();
   const extraPromise=(opts.extraWeb?.length
@@ -78,10 +78,10 @@ async function enrichIdentity(opts:{
 
 export async function POST(req:Request){
   const auth=await requireUser(req); if(auth.error)return auth.error;
-  const userId=(auth as any).user?.id||'utente';
+  const userId=(auth as any).user.id;
   let body:any; try{body=await req.json();}catch{return NextResponse.json({error:'Richiesta non valida.'},{status:400});}
   const mode=body?.mode==='photo'||body?.imageBase64?'photo':body?.mode==='url'||body?.url?'url':'manual';
-  let scanId=typeof body?.scanId==='string'&&/^[0-9a-f-]{36}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
+  let scanId=typeof body?.scanId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.scanId)?body.scanId:crypto.randomUUID();
   const supabase=supabaseUserClient((auth as any).token);
   let identita:any=null, source:any={type:mode}, attempts:PhotoAttempt[]=[], ledger='nessuna chiamata IA';
 
@@ -125,12 +125,12 @@ export async function POST(req:Request){
   } else {
     const image=parseImage(body);
     if(!image) return NextResponse.json({error:'Foto mancante o troppo grande.'},{status:400});
-    let budgetReason='';
+    let budgetReason=''; const reservationIds:string[]=[];
     const result=await identifyPhoto(image,{deadlineMs:14000,perCallMs:7000,beforeCall:async()=>{
-      const b=await checkAiBudget(supabase,userId,scanId); ledger=b.ledger; budgetReason=b.reason||''; return b.ok;
+      const b=await checkAiBudget(supabase,userId,scanId,{scope:'ai',maxScanCalls:2,kind:'identity-photo'}); ledger=b.ledger; budgetReason=b.reason||''; if(b.ok&&b.reservationId)reservationIds.push(b.reservationId); return b.ok;
     }});
     attempts=result.attempts; identita=result.identity;
-    if(!identita&&budgetReason&&attempts.length===0) return NextResponse.json({error:budgetReason,scanId,ledger},{status:429});
+    if(!identita&&budgetReason&&attempts.length===0) return NextResponse.json({error:budgetReason,scanId,ledger,stato:'sconosciuto',motivoStato:'Non verificabile ora.'},{status:429});
     source={type:'photo',label:'Foto'};
     if(identita?.nome_leggibile){
       let found=await findCatalogCandidateResult(supabase,identita.brand_leggibile||'',identita.nome_leggibile,identita.concentrazione_leggibile);
@@ -138,7 +138,7 @@ export async function POST(req:Request){
       if(found.stato==='plausibile'&&found.candidati.length>=2&&attempts.length<2){
         const hypotheses=Array.from(new Set(found.candidati.map(c=>c.nome)));
         if(hypotheses.length>=2){
-          const b=await checkAiBudget(supabase,userId,scanId); ledger=b.ledger;
+          const b=await checkAiBudget(supabase,userId,scanId,{scope:'ai',maxScanCalls:2,kind:'identity-photo'}); ledger=b.ledger; if(b.ok&&b.reservationId)reservationIds.push(b.reservationId);
           if(b.ok){
             const arb=await arbitratePhotoSpelling(image,hypotheses,7000);
             attempts.push(arb.attempt);
@@ -153,10 +153,10 @@ export async function POST(req:Request){
       // (già risolto per l'arbitro) + web paralleli. Fuori catalogo o
       // riga senza note non è più un vicolo cieco.
       const enriched=await enrichIdentity({supabase,userId,scanId,identita,foundOverride:found,motivoWeb:'foto: catalogo + web paralleli dopo identità'});
-      for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:enriched.stato});
+      for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:enriched.stato,reservationId:reservationIds[attempts.indexOf(a)]||null});
       return response({scanId,mode,identita,candidati:enriched.candidati,stato:enriched.stato,motivoStato:enriched.motivoStato,source,tentativi:attempts,chiamateIa:attempts.length,chiamateWeb:enriched.chiamateWeb,ledger:enriched.ledger});
     }
-    for(const a of attempts) await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:'nessuno'});
+    for(let i=0;i<attempts.length;i++){const a=attempts[i]; await logAiCall(supabase,{userId,scanId,kind:'identity-photo',role:a.role,reason:a.reason,provider:a.provider,model:a.model,ms:a.ms,ok:a.ok,error:a.error||null,inputTokens:a.inputTokens,outputTokens:a.outputTokens,stateAfter:'nessuno',reservationId:reservationIds[i]||null});}
     return response({scanId,mode,identita,candidati:[],stato:'nessuno',motivoStato:'Etichetta non letta. Riprova o cerca per nome.',source,tentativi:attempts,chiamateIa:attempts.length,ledger});
   }
   // Ricerca manuale progressiva: catalogo subito (checklist dichiarata,

@@ -366,8 +366,9 @@ export interface WebFallbackOutcome {
 }
 
 /**
- * Cerca fuori catalogo. Il chiamante applica tetti ai_calls PRIMA e
+ * Cerca fuori catalogo. Il chiamante riserva la quota web PRIMA e
  * registra la chiamata DOPO: qui solo la ricerca su domini ammessi.
+ * Nota: cache hit consuma comunque la riserva (conservativo).
  */
 const WEB_CACHE = new Map<string, { at: number; value: WebFallbackOutcome }>();
 export async function searchWebFallback(query: string, brandHint: string, timeoutMs = 4500): Promise<WebFallbackOutcome> {

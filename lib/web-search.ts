@@ -1,6 +1,6 @@
 // Client Tavily minimo. Nessun contatore locale: ogni chiamata passa prima
-// dal registro ai_calls e dai tetti del chiamante (lib/ai-ledger), che la
-// registra con provider tavily. Qui solo la chiamata, una per volta.
+// dalla riserva atomica DB del chiamante (lib/ai-ledger, scope web),
+// che la registra con provider tavily. Qui solo la chiamata.
 export interface WebSearchResult {
   title: string;
   url: string;
