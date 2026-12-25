@@ -20,58 +20,27 @@
 -- vedi limiti in docs/caps-atomici.md.
 
 -- ---------------------------------------------------------------- ai_calls
--- Registro di audit post-chiamata (conteggi NON piu' da qui).
-create table if not exists public.ai_calls (
-  id bigint generated always as identity primary key,
-  user_id uuid,
-  scan_id uuid,
-  kind text not null,
-  role text,
-  reason text,
-  provider text not null,
-  model text not null,
-  latency_ms integer,
-  ok boolean not null default false,
-  error text,
-  input_tokens integer,
-  output_tokens integer,
-  tokens_available boolean not null default false,
-  estimated_cost numeric(12,6),
-  price_table_version text,
-  state_before text,
-  state_after text,
-  user_choice text,
-  created_at timestamptz not null default now()
-);
-alter table public.ai_calls add column if not exists scan_id uuid;
-alter table public.ai_calls add column if not exists role text;
-alter table public.ai_calls add column if not exists reason text;
-alter table public.ai_calls add column if not exists input_tokens integer;
-alter table public.ai_calls add column if not exists output_tokens integer;
-alter table public.ai_calls add column if not exists tokens_available boolean not null default false;
-alter table public.ai_calls add column if not exists estimated_cost numeric(12,6);
-alter table public.ai_calls add column if not exists price_table_version text;
-alter table public.ai_calls add column if not exists state_before text;
-alter table public.ai_calls add column if not exists state_after text;
-alter table public.ai_calls add column if not exists user_choice text;
-
-alter table public.ai_calls enable row level security;
-drop policy if exists "ai_calls_solo_autenticati" on public.ai_calls;
-drop policy if exists "ai_calls_proprietario" on public.ai_calls;
-create policy "ai_calls_proprietario" on public.ai_calls
-  for all to authenticated
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
-revoke all on public.ai_calls from anon;
-grant select, insert on public.ai_calls to authenticated;
-do $$ declare seq text := pg_get_serial_sequence('public.ai_calls', 'id');
+-- Schema REALE verificato (preflight 25 dic 2026): ai_calls esiste gia'
+-- con intent/session_id; NON esistono kind/scan_id/role/reason.
+-- Questa migrazione NON crea ne' altera ai_calls, policy o grant:
+-- se lo schema non e' quello reale si ferma (STOP) senza scrivere.
+do $$
+declare
+  v_cols text[];
 begin
-  if seq is not null then
-    execute format('grant usage, select on sequence %s to authenticated', seq);
+  if to_regclass('public.ai_calls') is null then
+    raise exception 'STOP caps: public.ai_calls assente (schema reale atteso intent/session_id)';
+  end if;
+  select array_agg(column_name order by column_name) into v_cols
+  from information_schema.columns
+  where table_schema='public' and table_name='ai_calls';
+  if not (v_cols @> array['id','user_id','intent','session_id','created_at']) then
+    raise exception 'STOP caps: ai_calls senza colonne reali id/user_id/intent/session_id/created_at: %', v_cols;
+  end if;
+  if v_cols && array['kind','scan_id','role','reason'] then
+    raise exception 'STOP caps: ai_calls con colonne non reali kind/scan_id/role/reason: %', v_cols;
   end if;
 end $$;
-create index if not exists ai_calls_user_created_idx
-  on public.ai_calls (user_id, created_at desc);
-create index if not exists ai_calls_scan_idx on public.ai_calls (scan_id);
 
 -- ------------------------------------------------------- tabella riserve
 create table if not exists public.boutique_cap_reservations (
@@ -80,14 +49,14 @@ create table if not exists public.boutique_cap_reservations (
   -- globale, in nessun conteggio per-utente.
   user_id uuid,
   scope text not null check (scope in ('web', 'ai')),
-  scan_id uuid not null,
+  session_id uuid not null,
   bucket_date date not null,
   window_start timestamptz not null,
   window_end timestamptz not null,
   max_scan_calls integer not null check (max_scan_calls between 1 and 10),
   status text not null default 'reserved'
     check (status in ('reserved', 'completed')),
-  kind text,
+  intent text,
   provider text,
   source_ai_call_id text unique,
   created_at timestamptz not null default now(),
@@ -96,8 +65,8 @@ create table if not exists public.boutique_cap_reservations (
 );
 create index if not exists boutique_cap_res_scope_window_user_idx
   on public.boutique_cap_reservations (scope, window_start, user_id);
-create index if not exists boutique_cap_res_user_scan_idx
-  on public.boutique_cap_reservations (user_id, scan_id, scope);
+create index if not exists boutique_cap_res_user_session_idx
+  on public.boutique_cap_reservations (user_id, session_id, scope);
 
 -- Nessun accesso diretto: solo le due funzioni security definer sotto.
 alter table public.boutique_cap_reservations enable row level security;
@@ -135,9 +104,9 @@ revoke all on function public.boutique_cap_window(timestamptz)
 -- esattamente 1. Volume massimo 160 riserve/giorno: contesa irrilevante.
 create or replace function public.reserve_boutique_cap(
   p_scope text,
-  p_scan_id uuid,
+  p_session_id uuid,
   p_max_scan_calls integer,
-  p_kind text default null,
+  p_intent text default null,
   p_provider text default null,
   p_day_cost_cap numeric default null,
   p_month_cost_cap numeric default null
@@ -164,7 +133,7 @@ begin
       'reason', 'Sessione non valida: chiamata bloccata.');
   end if;
   if p_scope not in ('web', 'ai')
-     or p_scan_id is null
+     or p_session_id is null
      or p_max_scan_calls is null
      or p_max_scan_calls < 1 or p_max_scan_calls > 10
      or (p_day_cost_cap is not null and p_day_cost_cap <= 0)
@@ -183,42 +152,22 @@ begin
       'boutique-cap:' || p_scope || ':' || v_start::text, 0));
 
   select
-    count(*) filter (where r.user_id = v_uid and r.scan_id = p_scan_id),
+    count(*) filter (where r.user_id = v_uid and r.session_id = p_session_id),
     count(*) filter (where r.user_id = v_uid),
     count(*)
   into v_scan, v_user_day, v_global_day
   from public.boutique_cap_reservations r
   where r.scope = p_scope and r.window_start = v_start;
 
-  -- Tetti costo opzionali (solo ai): estimated_cost oggi sempre null
-  -- (prezzi non verificati), quindi somma 0 finche' non esistono prezzi.
-  if p_scope = 'ai' and p_day_cost_cap is not null then
-    select coalesce(sum(c.estimated_cost), 0) into v_cost
-    from public.ai_calls c
-    where c.user_id = v_uid
-      and c.created_at >= v_start and c.created_at < v_end;
-    if v_cost >= p_day_cost_cap then
-      return jsonb_build_object('ok', false, 'reason_code', 'cost_day_cap',
-        'reason', 'Tetto costo giornaliero raggiunto.',
-        'scan_calls', v_scan, 'day_calls', v_user_day,
-        'global_day_calls', v_global_day, 'cap', v_cap,
-        'window_start', v_start, 'window_end', v_end);
-    end if;
-  end if;
-  if p_scope = 'ai' and p_month_cost_cap is not null then
-    select coalesce(sum(c.estimated_cost), 0) into v_cost
-    from public.ai_calls c
-    where c.user_id = v_uid
-      and c.created_at >= (date_trunc('month', v_bucket::timestamp)
-                             at time zone 'Europe/Rome')
-      and c.created_at < v_end;
-    if v_cost >= p_month_cost_cap then
-      return jsonb_build_object('ok', false, 'reason_code', 'cost_month_cap',
-        'reason', 'Tetto costo mensile raggiunto.',
-        'scan_calls', v_scan, 'day_calls', v_user_day,
-        'global_day_calls', v_global_day, 'cap', v_cap,
-        'window_start', v_start, 'window_end', v_end);
-    end if;
+  -- Tetti costo opzionali: ai_calls reale non espone estimated_cost
+  -- verificato, quindi un tetto costo configurato NON e' verificabile:
+  -- blocco fail-closed invece di sommare una colonna inesistente.
+  if p_scope = 'ai' and (p_day_cost_cap is not null or p_month_cost_cap is not null) then
+    return jsonb_build_object('ok', false, 'reason_code', 'cost_unverifiable',
+      'reason', 'Tetto costo non verificabile: chiamata bloccata.',
+      'scan_calls', v_scan, 'day_calls', v_user_day,
+      'global_day_calls', v_global_day, 'cap', v_cap,
+      'window_start', v_start, 'window_end', v_end);
   end if;
 
   if v_scan >= p_max_scan_calls then
@@ -244,11 +193,11 @@ begin
   end if;
 
   insert into public.boutique_cap_reservations
-    (user_id, scope, scan_id, bucket_date, window_start, window_end,
-     max_scan_calls, kind, provider)
+    (user_id, scope, session_id, bucket_date, window_start, window_end,
+     max_scan_calls, intent, provider)
   values
-    (v_uid, p_scope, p_scan_id, v_bucket, v_start, v_end,
-     p_max_scan_calls, left(p_kind, 80), left(p_provider, 80))
+    (v_uid, p_scope, p_session_id, v_bucket, v_start, v_end,
+     p_max_scan_calls, left(p_intent, 80), left(p_provider, 80))
   returning id into v_id;
 
   return jsonb_build_object('ok', true, 'reservation_id', v_id,
@@ -291,28 +240,29 @@ grant execute on function public.complete_boutique_cap(uuid) to authenticated;
 
 -- ------------------------------------------------------------- backfill
 -- Finestra corrente gia' consumata dal vecchio codice: senza questo, il
--- giorno della migrazione la quota ripartirebbe da zero. Riclassifica
--- Tavily/Jina come web (il vecchio codice li contava quasi tutti come ai);
+-- giorno della migrazione la quota ripartirebbe da zero. Riclassifica per intent
+-- web (identity-web-fallback/extract-page/enrich-*/import-brand-*);
 -- storico benchmark escluso come prima. Idempotente.
 insert into public.boutique_cap_reservations
-  (user_id, scope, scan_id, bucket_date, window_start, window_end,
-   max_scan_calls, status, kind, provider, source_ai_call_id,
+  (user_id, scope, session_id, bucket_date, window_start, window_end,
+   max_scan_calls, status, intent, provider, source_ai_call_id,
    created_at, completed_at)
 select
   c.user_id,
-  case when c.provider in ('tavily', 'jina')
-         or c.kind in ('identity-web-fallback', 'extract-page',
+  case when c.intent in ('identity-web-fallback', 'extract-page',
                        'enrich-search', 'enrich-extract',
                        'import-brand-source-search')
        then 'web' else 'ai' end,
-  coalesce(c.scan_id, md5(c.id::text)::uuid),
+  -- session_id reale puo' non essere uuid: chiave deterministica per
+  -- sessione (stessa sessione = stessa chiave), fallback sulla riga.
+  md5(coalesce(nullif(btrim(c.session_id::text), ''), c.id::text))::uuid,
   w.bucket_date, w.window_start, w.window_end,
-  10, 'completed', left(c.kind, 80), left(c.provider, 80), c.id::text,
+  10, 'completed', left(c.intent, 80), null, c.id::text,
   c.created_at, c.created_at
 from public.ai_calls c
 cross join public.boutique_cap_window(now()) w
 where c.created_at >= w.window_start and c.created_at < w.window_end
-  and c.kind <> 'identity-web-benchmark'
+  and coalesce(c.intent, '') <> 'identity-web-benchmark'
   and not exists (
     select 1 from public.boutique_cap_reservations r
     where r.source_ai_call_id = c.id::text);

@@ -11,9 +11,8 @@
 --      per il resto della finestra);
 --   3. esegui questo file.
 --
--- ai_calls resta: e' il registro di audit preesistente, cancellarlo
--- perderebbe lo storico. Restano anche policy proprietario e grant
--- select/insert ad authenticated (servono al vecchio codice).
+-- ai_calls resta intatta: schema reale intent/session_id, mai creata
+-- ne' alterata dalla migrazione (niente kind/scan_id/role/reason).
 
 drop function if exists public.complete_boutique_cap(uuid);
 drop function if exists public.reserve_boutique_cap(

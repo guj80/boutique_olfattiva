@@ -15,19 +15,28 @@ grant execute on function auth.uid() to anon, authenticated;
 grant usage on schema public to anon, authenticated;
 
 -- Legacy: ai_calls preesistente con consumi finestra corrente.
+-- Schema REALE: intent/session_id (testo), niente kind/scan_id/role/reason.
 create table public.ai_calls (
   id bigint generated always as identity primary key,
-  user_id uuid, kind text not null, provider text not null,
-  model text not null, ok boolean not null default false,
+  user_id uuid, session_id text, intent text,
+  provider text, model text, latency_ms integer,
+  ok boolean not null default false, error text,
+  input_tokens integer, output_tokens integer,
   created_at timestamptz not null default now()
 );
-insert into public.ai_calls (user_id, kind, provider, model) values
-  ('11111111-1111-4111-8111-111111111111','identity-web-fallback','tavily','search'),
-  ('11111111-1111-4111-8111-111111111111','extract-page','tavily','extract'),
-  ('11111111-1111-4111-8111-111111111111','enrich-search','tavily','search'),
-  ('11111111-1111-4111-8111-111111111111','extract','gemini','m'),
-  ('11111111-1111-4111-8111-111111111111','identity-photo','gemini','m'),
-  ('11111111-1111-4111-8111-111111111111','identity-web-benchmark','tavily','search');
+alter table public.ai_calls enable row level security;
+create policy ai_calls_proprietario on public.ai_calls
+  for all to authenticated
+  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+grant select, insert on public.ai_calls to authenticated;
+grant usage, select on sequence public.ai_calls_id_seq to authenticated;
+insert into public.ai_calls (user_id, session_id, intent, provider, model) values
+  ('11111111-1111-4111-8111-111111111111','sess-a','identity-web-fallback','tavily','search'),
+  ('11111111-1111-4111-8111-111111111111','sess-a','extract-page','tavily','extract'),
+  ('11111111-1111-4111-8111-111111111111',null,'enrich-search','tavily','search'),
+  ('11111111-1111-4111-8111-111111111111','sess-b','extract','gemini','m'),
+  ('11111111-1111-4111-8111-111111111111','sess-b','identity-photo','gemini','m'),
+  ('11111111-1111-4111-8111-111111111111','sess-c','identity-web-benchmark','tavily','search');
 
 \i supabase/migrations/20261225143000_caps_atomici.sql
 -- Riesecuzione idempotente: backfill non deve doppiare.
@@ -49,6 +58,10 @@ begin
   assert w.window_end - w.window_start = interval '23 hours', 'DST primavera 23h';
   select * into w from public.boutique_cap_window('2026-10-25 12:00 Europe/Rome'::timestamptz);
   assert w.window_end - w.window_start = interval '25 hours', 'DST autunno 25h';
+  assert not exists (select 1 from information_schema.columns
+    where table_schema='public' and table_name='ai_calls'
+      and column_name in ('kind','scan_id','role','reason')),
+    'migrazione non deve aggiungere kind/scan_id/role/reason';
   raise notice 'PASS backfill + finestra/DST';
 end $$;
 
@@ -74,15 +87,13 @@ begin
   raise notice 'PASS scan/invalidi/complete/unauth';
 end $$;
 
--- Tetto costo: estimated_cost legacy nella finestra.
-update public.ai_calls set estimated_cost = 10
- where kind='extract';
+-- Tetto costo configurato ma non verificabile su ai_calls reale: blocco.
 select set_config('test.uid','11111111-1111-4111-8111-111111111111',false);
 do $$
 declare r jsonb;
 begin
   r := public.reserve_boutique_cap('ai','33333333-3333-4333-8333-333333333333',1,'k','gemini',5,null);
-  assert not (r->>'ok')::boolean and r->>'reason_code'='cost_day_cap', 'cost cap';
+  assert not (r->>'ok')::boolean and r->>'reason_code'='cost_unverifiable', 'cost cap non verificabile';
   raise notice 'PASS cost cap';
 end $$;
 
@@ -99,12 +110,12 @@ begin
   assert denied, 'select diretto riserve deve essere negato';
   r := public.reserve_boutique_cap('ai','44444444-4444-4444-8444-444444444444',1,'k','gemini');
   assert (r->>'ok')::boolean, 'rpc da authenticated';
-  insert into public.ai_calls (user_id,kind,provider,model)
-    values ('11111111-1111-4111-8111-111111111111','extract','gemini','m');
+  insert into public.ai_calls (user_id,session_id,intent,provider,model)
+    values ('11111111-1111-4111-8111-111111111111','sess-x','extract','gemini','m');
   denied := false;
   begin
-    insert into public.ai_calls (user_id,kind,provider,model)
-      values ('99999999-9999-4999-8999-999999999999','extract','gemini','m');
+    insert into public.ai_calls (user_id,session_id,intent,provider,model)
+      values ('99999999-9999-4999-8999-999999999999','sess-x','extract','gemini','m');
   exception when insufficient_privilege then denied := true;
   end;
   assert denied, 'insert ai_calls altrui deve essere negato da RLS';

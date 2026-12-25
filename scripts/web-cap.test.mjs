@@ -38,8 +38,8 @@ test('riserva ok: passa scope/scan/kind alla RPC, caps mai dal client', async ()
   assert.equal(b.ledger, 'caps_db');
   assert.equal(args[0], 'reserve_boutique_cap');
   assert.deepEqual(args[1], {
-    p_scope: 'web', p_scan_id: S, p_max_scan_calls: 1,
-    p_kind: 'identity-web-fallback', p_provider: 'tavily',
+    p_scope: 'web', p_session_id: S, p_max_scan_calls: 1,
+    p_intent: 'identity-web-fallback', p_provider: 'tavily',
     p_day_cost_cap: null, p_month_cost_cap: null,
   });
 });

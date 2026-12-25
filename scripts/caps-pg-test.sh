@@ -35,7 +35,7 @@ seed() { # scope, n, uid_mode
   $PSQL >/dev/null <<SQL
 delete from public.boutique_cap_reservations;
 insert into public.boutique_cap_reservations
-  (user_id,scope,scan_id,bucket_date,window_start,window_end,max_scan_calls)
+  (user_id,scope,session_id,bucket_date,window_start,window_end,max_scan_calls)
 select case when '$3'='same' then '$UA'::uuid
             else ('00000000-0000-4000-8000-'||lpad(g::text,12,'0'))::uuid end,
        '$1', gen_random_uuid(), w.bucket_date, w.window_start, w.window_end, 10

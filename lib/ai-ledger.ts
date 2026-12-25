@@ -91,9 +91,9 @@ export async function checkAiBudget(
   try {
     const res = await rpcWithTimeout(supabase, 'reserve_boutique_cap', {
       p_scope: scope,
-      p_scan_id: scanId,
+      p_session_id: scanId,
       p_max_scan_calls: maxScan,
-      p_kind: opts?.kind || null,
+      p_intent: opts?.kind || null,
       p_provider: opts?.provider || null,
       p_day_cost_cap: scope === 'ai' ? dayCost.value : null,
       p_month_cost_cap: scope === 'ai' ? monthCost.value : null,
@@ -151,15 +151,14 @@ export async function logAiCall(
   }
 ): Promise<boolean> {
   if (!supabase) return false;
-  const tokensAvailable = Number.isFinite(row.inputTokens) || Number.isFinite(row.outputTokens);
   let logged = false;
   try {
+    // Schema reale ai_calls: intent/session_id, niente
+    // kind/scan_id/role/reason ne' colonne costo/stato non verificate.
     const { error } = await supabase.from('ai_calls').insert({
       user_id: row.userId || null,
-      scan_id: row.scanId || null,
-      kind: row.kind,
-      role: row.role || 'altro',
-      reason: row.reason || null,
+      session_id: row.scanId || null,
+      intent: row.kind,
       provider: row.provider,
       model: row.model,
       latency_ms: row.ms,
@@ -167,12 +166,6 @@ export async function logAiCall(
       error: row.error ? row.error.slice(0, 200) : null,
       input_tokens: row.inputTokens ?? null,
       output_tokens: row.outputTokens ?? null,
-      tokens_available: tokensAvailable,
-      estimated_cost: null,
-      price_table_version: AI_PRICE_TABLE_VERSION,
-      state_before: row.stateBefore || null,
-      state_after: row.stateAfter || null,
-      user_choice: row.userChoice || null,
     });
     logged = !error;
   } catch {

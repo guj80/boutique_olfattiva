@@ -40,11 +40,10 @@ conta e inserisce la riserva in `boutique_cap_reservations`:
   assente: identity web e foto, extract pagina+IA, enrich
   search/extract/IA, import-brand fallback;
 - tetti costo env `AI_DAILY_COST_CAP`/`AI_MONTHLY_COST_CAP` restano,
-  controllati dentro la stessa transazione (finestra/mese Europe/Rome);
-  `estimated_cost` e' sempre null (prezzi non verificati), quindi oggi
-  non scattano mai;
+  se configurati bloccano fail-closed (`cost_unverifiable`): lo schema
+  reale `ai_calls` non espone un costo verificato da sommare;
 - backfill in migrazione: consumi `ai_calls` della finestra corrente
-  riclassificati (provider tavily/jina o kind web = `web`, benchmark
+  riclassificati (intent web = `web`, benchmark
   storico escluso), idempotente su `source_ai_call_id`. Senza, il giorno
   della migrazione la quota ripartirebbe da zero;
 - risposta identity: campo `ledger` ora vale `caps_db` (prima
@@ -70,9 +69,10 @@ regola chiesta, da ridiscutere all'apertura.
    select polname, pg_get_expr(polqual, polrelid) from pg_policy
     where polrelid='public.ai_calls'::regclass;  -- mai using(true)
    ```
-   La migrazione assume `ai_calls.id` ordinabile/castabile a text e
-   colonne compatibili con `20261221010000`; crea la tabella se assente,
-   aggiunge colonne mancanti, non altera tipi esistenti.
+   Schema reale verificato: `ai_calls` con `intent/session_id`, senza
+   `kind/scan_id/role/reason`. La migrazione NON crea ne' altera
+   `ai_calls`, policy o grant: se mancano `id/user_id/intent/session_id/
+   created_at` o compaiono le colonne non reali, STOP senza scrivere.
 2. `OWNER_USER_ID` impostata su Vercel con l'UUID del proprietario
    (senza, al deploy le API rispondono 503 a tutti).
 3. Applica `supabase/migrations/20261225143000_caps_atomici.sql`.
@@ -99,8 +99,7 @@ Tra migrazione e deploy il vecchio codice continua a funzionare
    fallito/in volo non tornano: quota sottostimata per il resto della
    finestra).
 3. Esegui a mano `supabase/rollback/20261225143000_caps_atomici_down.sql`
-   (fuori da `migrations/` apposta). `ai_calls`, policy proprietario e
-   grant select/insert restano: sono il registro preesistente.
+   (fuori da `migrations/` apposta). `ai_calls` resta intatta (mai creata/alterata dalla migrazione).
    Attenzione: il vecchio codice riconta Tavily/Jina come IA e usa il
    giorno UTC; e senza `OWNER_USER_ID` riapre a ogni utente loggato.
 
