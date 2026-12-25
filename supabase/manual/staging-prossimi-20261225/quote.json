@@ -1,0 +1,81 @@
+{
+  "stato_partenza": {
+    "catalogo": 59324,
+    "staging": 16700,
+    "esclusi_cumulativi": 17056,
+    "tassonomia": "1.7.0-2026-12-25"
+  },
+  "pool_residui_attesi": {
+    "standard": 11379,
+    "speciali_lunghi": 5303,
+    "alias_sensibili": 120,
+    "senza_note_null": 25466,
+    "identita_ambigue_parziali": 0
+  },
+  "lotti": [
+    {
+      "lotto": "lotto3-5000-v17-20261225",
+      "quote": {
+        "standard": 2845,
+        "speciali_lunghi": 1326,
+        "alias_sensibili": 30,
+        "senza_note_null": 549,
+        "sentinella": 250
+      },
+      "righe": 5000,
+      "staging_totale_dopo_import": 21700
+    },
+    {
+      "lotto": "lotto4-5000-v17-20261225",
+      "quote": {
+        "standard": 2845,
+        "speciali_lunghi": 1326,
+        "alias_sensibili": 30,
+        "senza_note_null": 549,
+        "sentinella": 250
+      },
+      "righe": 5000,
+      "staging_totale_dopo_import": 26700
+    },
+    {
+      "lotto": "lotto5-5000-v17-20261225",
+      "quote": {
+        "standard": 2844,
+        "speciali_lunghi": 1326,
+        "alias_sensibili": 30,
+        "senza_note_null": 550,
+        "sentinella": 250
+      },
+      "righe": 5000,
+      "staging_totale_dopo_import": 31700
+    },
+    {
+      "lotto": "lotto6-5000-v17-20261225",
+      "quote": {
+        "standard": 2845,
+        "speciali_lunghi": 1325,
+        "alias_sensibili": 30,
+        "senza_note_null": 550,
+        "sentinella": 250
+      },
+      "righe": 5000,
+      "staging_totale_dopo_import": 36700
+    }
+  ],
+  "dopo_i_4_lotti": {
+    "staging_totale": 36700,
+    "residuo_catalogo_atteso": 22268,
+    "residuo_solo_senza_note": true,
+    "alias_residuo": 0,
+    "identita_residuo_atteso": 0
+  },
+  "gate": {
+    "quarantena_pct_max": 5,
+    "svuotati_reali": 0,
+    "duplicati_dopo": 0,
+    "mojibake": 0,
+    "overlap_esclusi": 0,
+    "promozione": "VIETATA senza via separato"
+  },
+  "seed": "boutique-prossimi4x5000-v17-20261225"
+}

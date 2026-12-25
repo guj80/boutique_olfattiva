@@ -1,0 +1,20 @@
+-- Rollback prossimi lotti staging 4x5000 v1.7: SOLO via separato di Luca.
+-- Cancella solo righe staging del lotto indicato; public.perfumes mai
+-- toccata. Un lotto alla volta, atteso 5000 cancellate, poi rieseguire
+-- 05-verifica-staging-prossimi-readonly.sql. Non scommentare in blocco.
+-- begin;
+-- delete from public.boutique_note_staging
+--  where lotto='lotto3-5000-v17-20261225';
+-- commit;
+-- begin;
+-- delete from public.boutique_note_staging
+--  where lotto='lotto4-5000-v17-20261225';
+-- commit;
+-- begin;
+-- delete from public.boutique_note_staging
+--  where lotto='lotto5-5000-v17-20261225';
+-- commit;
+-- begin;
+-- delete from public.boutique_note_staging
+--  where lotto='lotto6-5000-v17-20261225';
+-- commit;
