@@ -234,7 +234,9 @@ export default function UltranicchiaDrafts({ onRefresh }: { onRefresh: () => voi
       });
 
       const data = await res.json().catch(() => null);
-      if (!res.ok || data?.updated === false) {
+      // Esito tipizzato server (aggiornata/budget/non-trovata/dati-invalidi):
+      // successo solo con updated=true, mai da un 200 con errore.
+      if (!res.ok || data?.updated !== true) {
         throw new Error(data?.error || 'Nessun dato aggiuntivo trovato.');
       }
 

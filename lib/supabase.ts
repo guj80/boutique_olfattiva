@@ -38,7 +38,6 @@ export const PURE_FAMILIES = [
   'Muschiata',
 ] as const;
 
-export const FAMIGLIE_OLFATTIVE = PURE_FAMILIES;
 export type PureFamily = (typeof PURE_FAMILIES)[number];
 
 export interface Profumo {
@@ -122,35 +121,3 @@ export function isRadarProfumo(p?: Profumo | null): boolean {
   return st === 'radar' || st === 'testing';
 }
 
-export function getUnifiedNotes(p?: Profumo | null): string {
-  if (!p) return '';
-  const pyramid = [p.note_testa, p.note_cuore, p.note_fondo]
-    .map((n) => (n || '').trim())
-    .filter(Boolean)
-    .join(', ');
-  if (pyramid) return pyramid;
-  return (p.note_olfattive || '').trim();
-}
-
-export function resolvePerfumeImage(p?: Profumo | null): string | null {
-  if (!p) return null;
-  const candidate = p.url_foto_vetrina || p.immagine_url || null;
-  return candidate && candidate.trim().startsWith('http') ? candidate.trim() : null;
-}
-
-export function parsePrezzoEuro(p?: Profumo | null): number {
-  if (!p) return 0;
-  const raw = p.prezzo_stimato_euro ?? '';
-  if (typeof raw === 'number') return isNaN(raw) ? 0 : raw;
-  const match = String(raw).match(/€\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*€/);
-  const target = match ? match[1] || match[2] : String(raw).replace(/[^0-9.,]/g, '');
-  const val = parseFloat(String(target).replace(',', '.'));
-  return isNaN(val) ? 0 : val;
-}
-
-export function getLocalDateISO(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}

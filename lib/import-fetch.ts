@@ -62,4 +62,3 @@ export async function fetchDeclaredPage(raw: string, declaredHost: string, timeo
   return { ok: false, status: 508, text: '', finalUrl: current };
 }
 
-export const fetchOfficialPage = fetchDeclaredPage;

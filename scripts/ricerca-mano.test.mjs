@@ -5,7 +5,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { copyFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -115,6 +115,10 @@ before(async () => {
   execFileSync('npx', ['tsc', 'lib/web-fallback.ts', '--outDir', out,
     '--module', 'commonjs', '--target', 'es2020', '--moduleResolution', 'node',
     '--esModuleInterop', '--skipLibCheck'], { stdio: 'pipe' });
+  // tsc non copia le dipendenze .mjs: senza, il require compilato fallisce.
+  for (const m of ['note-parser.mjs', 'reference-link.mjs']) {
+    copyFileSync(new URL(`../lib/${m}`, import.meta.url), join(out, m));
+  }
   const mod = await import(pathToFileURL(join(out, 'web-fallback.js')).href);
   webToCandidates = mod.webResultsToCandidates;
   parseRef = mod.parseReferenceSlug;

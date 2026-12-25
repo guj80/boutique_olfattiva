@@ -12,7 +12,7 @@ import {
   useScroll,
 } from 'framer-motion';
 import { useAura } from './AuraProvider';
-import { springSoft, springSnappy } from '@/lib/motion';
+import { springSnappy } from '@/lib/motion';
 
 const SCROLL_IDLE_MS = 220;
 
@@ -112,7 +112,7 @@ function BottomDockInner() {
                         aria-hidden="true"
                         className="absolute inset-0 rounded-full"
                         style={{ backgroundColor: aura.primary }}
-                        transition={prefersReducedMotion ? { duration: 0 } : springSoft}
+                        transition={prefersReducedMotion ? { duration: 0 } : springSnappy}
                       />
                     )}
                     <motion.span

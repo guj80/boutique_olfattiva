@@ -268,6 +268,3 @@ export async function findCatalogCandidateResult(supabase: any, brand: string, n
   ];
   return evaluateCatalogCandidates(rows, brand, nome, concentrazione);
 }
-export async function findCatalogCandidates(supabase: any, brand: string, nome: string, concentrazione?: string | null) {
-  return (await findCatalogCandidateResult(supabase, brand, nome, concentrazione)).candidati;
-}

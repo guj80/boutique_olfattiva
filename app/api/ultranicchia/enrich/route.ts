@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireUser, supabaseUserClient } from '@/lib/api-auth';
 import { enrichStagingPerfume } from '@/lib/ultranicchia-enrich';
 import { isQuarantined } from '@/lib/provenienza.mjs';
+import { enrichOutcome } from '@/lib/scanner-contract.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,11 +32,11 @@ export async function POST(req: Request) {
       .single();
 
     if (fetchError || !record) {
-      return NextResponse.json({ error: 'Record non trovato' }, { status: 404 });
+      return NextResponse.json({ success: false, updated: false, esito: 'non-trovata', error: 'Record non trovato' }, { status: 404 });
     }
 
-    if (isQuarantined({ brand: record.brand_canonico, nome: record.nome })) return NextResponse.json({ error: 'Scheda in quarantena: nessuna correzione inventata.' }, { status: 422 });
-    if (record.stato === 'approved') return NextResponse.json({ error: 'Scheda approvata: enrich non sovrascrive.' }, { status: 422 });
+    if (isQuarantined({ brand: record.brand_canonico, nome: record.nome })) return NextResponse.json({ success: false, updated: false, esito: 'quarantena', error: 'Scheda in quarantena: nessuna correzione inventata.' }, { status: 422 });
+    if (record.stato === 'approved') return NextResponse.json({ success: false, updated: false, esito: 'approvata', error: 'Scheda approvata: enrich non sovrascrive.' }, { status: 422 });
     const result = await enrichStagingPerfume(record.brand_canonico, record.nome, {
       supabase: supabase,
       userId: (auth as any).user?.id || 'utente',
@@ -55,21 +56,19 @@ export async function POST(req: Request) {
 
     if (updateError) throw new Error(updateError.message);
 
-    if (result.status !== 'success') {
-      return NextResponse.json({
-        updated: false,
-        error:
-          result.status === 'budget'
-            ? result.error || 'Tetto giornaliero di chiamate raggiunto.'
-            : result.status === 'not_found'
-              ? 'Nessuna fonte ammessa trovata: serve casa o rivenditore autorizzato.'
-              : "L'AI non ha restituito dati validi.",
-      });
+    // Esito tipizzato: mai HTTP 200 con error (falso successo in UI).
+    // budget=429, non-trovata=404, dati-invalidi=422, aggiornata=200.
+    const outcome = enrichOutcome(result);
+    if (!outcome.updated) {
+      return NextResponse.json(
+        { success: false, updated: false, esito: outcome.esito, error: outcome.error },
+        { status: outcome.httpStatus },
+      );
     }
-
     return NextResponse.json({
       success: true,
       updated: true,
+      esito: outcome.esito,
       data: result.data,
       fonte: result.fonteUrl,
     });

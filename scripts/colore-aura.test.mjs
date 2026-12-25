@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const provider = readFileSync(new URL('../components/AuraProvider.tsx', import.meta.url), 'utf8');
 const families = readFileSync(new URL('../lib/families.ts', import.meta.url), 'utf8');
-const aura = readFileSync(new URL('../components/Aura.tsx', import.meta.url), 'utf8');
+const aura = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
 
 function luminance(hex) {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)

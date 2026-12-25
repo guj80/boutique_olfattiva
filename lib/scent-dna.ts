@@ -190,24 +190,87 @@ export interface ScentArchetype {
   consiglio: string;
 }
 
-export function isScentArchetype(value: unknown): value is ScentArchetype {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.archetipo === 'string' &&
-    v.archetipo.trim().length > 0 &&
-    typeof v.descrizione === 'string' &&
-    v.descrizione.trim().length > 0 &&
-    typeof v.consiglio === 'string' &&
-    v.consiglio.trim().length > 0
-  );
-}
+/* ------------------------------------------------------------------ */
+/* Archetipo locale deterministico (ex /api/scent-dna: nessuna IA,    */
+/* nessuna rete; gli assi arrivano gia calcolati dalla collezione).   */
+/* ------------------------------------------------------------------ */
 
-export function isScentAxisValues(value: unknown): value is ScentAxisValues {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return SCENT_AXES.every((axis) => {
-    const n = v[axis.key];
-    return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
-  });
+const AXIS_LABELS: Record<ScentAxisKey, string> = {
+  agrumatoFresco: 'Agrumato & Fresco',
+  florealeFruttato: 'Floreale & Fruttato',
+  legnosoTerroso: 'Legnoso & Terroso',
+  ambratoOrientale: 'Ambrato & Resinoso',
+  gourmandDolce: 'Gourmand & Vanigliato',
+  cuoiatoAnimale: 'Cuoiato & Fumoso',
+};
+
+const LOCAL_PROFILES: Record<ScentAxisKey, ScentArchetype> = {
+  agrumatoFresco: {
+    archetipo: 'Asse Esperidato & Trasparente',
+    descrizione:
+      'La rotazione privilegia aperture esperidate, strutture ariose e costruzioni nitide ad alta leggibilità. Il baricentro olfattivo resta orientato su freschezza e pulizia formale.',
+    consiglio:
+      'Affianca una struttura legnosa secca o muschiata per estendere la tenuta nelle ore serali.',
+  },
+  florealeFruttato: {
+    archetipo: 'Asse Floreale & Strutturato',
+    descrizione:
+      'Il profilo mostra una netta prevalenza di accordi floreali articolati e sfumature fruttate calibrate. La selezione privilegia evoluzioni morbide e centralità del cuore.',
+    consiglio:
+      'Introduci un contrappunto verde o speziato freddo per bilanciare la rotondità nelle mezze stagioni.',
+  },
+  legnosoTerroso: {
+    archetipo: 'Struttura Legnosa & Terrosa',
+    descrizione:
+      'Prevalenza di materie asciutte, radici, cortecce e fondi minerali a bassa dolcezza. Il guardaroba punta su persistenza strutturale e linearità di fondo.',
+    consiglio:
+      'Un agrume amaro o una nota aromatica in apertura può alleggerire la rotazione nei mesi caldi.',
+  },
+  ambratoOrientale: {
+    archetipo: 'Struttura Ambrata & Resina',
+    descrizione:
+      'Dominanza di resine, balsami, incensi e spezie calde con forte sviluppo nel fondo. La collezione privilegia densità aromatica e scia persistente.',
+    consiglio:
+      'Integra una composizione verde o esperidata per avere un’alternativa diurna ad alta trasparenza.',
+  },
+  gourmandDolce: {
+    archetipo: 'Asse Gourmand & Balsamico',
+    descrizione:
+      'Forte incidenza di vaniglia, fave tonka, accordi liquorosi e materie avvolgenti. Il profilo ricerca rotondità tattile e profondità dolce nel fondo.',
+    consiglio:
+      'Alterna le composizioni più dense con un legnoso secco o un cuoiato per evitare assuefazione olfattiva.',
+  },
+  cuoiatoAnimale: {
+    archetipo: 'Struttura Cuoiata & Fumosa',
+    descrizione:
+      'Netta predilezione per cuoio, catrame di betulla, tabacco e accordi affumicati o animali. La collezione privilegia materie prime di carattere netto e asciutto.',
+    consiglio:
+      'Un floreale scuro o un ambrato resinoso può offrire un contrappunto morbido per il layering.',
+  },
+};
+
+/** Null se gli assi non sono un profilo valido (somma ~100, dominante >=15). */
+export function buildScentArchetype(
+  axes: ScentAxisValues,
+  topNotes: string[]
+): ScentArchetype | null {
+  const keys = SCENT_AXES.map((a) => a.key);
+  const values = keys.map((k) => axes[k]);
+  const sum = values.reduce((a, b) => a + b, 0);
+  if (values.some((v) => !Number.isFinite(v)) || sum < 90 || sum > 110 || Math.max(...values) < 15) {
+    return null;
+  }
+  const ranked = [...keys].sort((a, b) => axes[b] - axes[a]);
+  const primary = ranked[0];
+  const secondary = ranked[1];
+  const base = LOCAL_PROFILES[primary];
+  let descrizione = base.descrizione;
+  if (axes[primary] > 0 && axes[secondary] >= 15) {
+    descrizione = `Prevalenza dell’asse ${AXIS_LABELS[primary].toLowerCase()} (${axes[primary]}%) con supporto ${AXIS_LABELS[secondary].toLowerCase()} (${axes[secondary]}%).`;
+    const notes = topNotes.filter((n) => typeof n === 'string' && n.trim().length >= 2).slice(0, 4);
+    if (notes.length > 0) {
+      descrizione += ` Note ricorrenti dichiarate dal calcolo locale: ${notes.join(', ')}.`;
+    }
+  }
+  return { archetipo: base.archetipo, descrizione, consiglio: base.consiglio };
 }
