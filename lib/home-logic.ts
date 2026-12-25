@@ -1,9 +1,3 @@
-import {
-  isColdWeatherFamily,
-  isWarmEveningFamily,
-  isWarmWeatherFamily,
-} from './families';
-
 export interface IndossoItem {
   id: string;
   profumo_id: string;
@@ -122,56 +116,3 @@ export function computePodio(
     .sort((a, b) => b.count - a.count);
 }
 
-export function getSmartConsultantSuggestions(profumi: any[], indossi: IndossoItem[]) {
-  const collection = profumi.filter((p) => p.stato !== 'radar');
-  if (collection.length === 0) return [];
-
-  const h = new Date().getHours();
-  const currentMomento =
-    h >= 5 && h < 12 ? 'Mattina' : h >= 12 && h < 18 ? 'Pomeriggio' : h >= 18 && h < 23 ? 'Sera' : 'Notte';
-
-  const month = new Date().getMonth();
-  const isCold = month < 3 || month >= 10;
-
-  const lastWornMap: Record<string, string> = {};
-  indossi.forEach((item) => {
-    if (!lastWornMap[item.profumo_id]) {
-      lastWornMap[item.profumo_id] = item.created_at;
-    }
-  });
-
-  const scored = collection.map((p) => {
-    let score = 0;
-    const reasons: string[] = [];
-    const lastWorn = lastWornMap[p.id];
-    const daysSinceLast = lastWorn
-      ? Math.floor((Date.now() - new Date(lastWorn).getTime()) / (1000 * 60 * 60 * 24))
-      : 999;
-
-    if (!lastWorn) {
-      score += 15;
-      reasons.push('Mai indossato di recente');
-    } else if (daysSinceLast > 30) {
-      score += 10;
-      reasons.push(`Non indossato da ${daysSinceLast} giorni`);
-    }
-
-    if (isCold && isColdWeatherFamily(p.famiglia_olfattiva)) {
-      score += 8;
-      reasons.push('Ideale per temperature fredde');
-    } else if (!isCold && isWarmWeatherFamily(p.famiglia_olfattiva)) {
-      score += 8;
-      reasons.push('Perfetto per il clima attuale');
-    }
-
-    if (currentMomento === 'Sera' && isWarmEveningFamily(p.famiglia_olfattiva)) {
-      score += 5;
-      reasons.push('Ottimale per la sera');
-    }
-
-    return { profumo: p, score, reasons };
-  });
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored.map((s) => s.profumo);
-}

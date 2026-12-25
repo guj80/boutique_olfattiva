@@ -55,7 +55,6 @@ export function assessPerfumeSheet(p: PerfumeSheetInput): SheetAssessment {
     accordCount, hasFamily, noteState: c.stato, noteClass: c.classe };
 }
 export function isEligibleForSuggestion(p: PerfumeSheetInput): boolean { return assessPerfumeSheet(p).eligible; }
-export function sheetQualityIssues(p: PerfumeSheetInput): string[] { return assessPerfumeSheet(p).missing; }
 export function summarizeCatalogQuality(rows: PerfumeSheetInput[]) {
   const summary = { totale: rows.length, eleggibili: 0, non_eleggibili: 0, senza_brand: 0, senza_nome: 0,
     senza_famiglia: 0, senza_accordi: 0, senza_note: 0, note_insufficienti: 0, livelli_insufficienti: 0,

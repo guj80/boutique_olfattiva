@@ -6,8 +6,6 @@ import {
   extractJsonFromAiText,
   GeminiPart,
 } from '@/lib/gemini-engine';
-import { identifyPhoto } from '@/lib/photo-identity';
-import { findCatalogCandidateResult } from '@/lib/catalog-candidates';
 import { checkAiBudget } from '@/lib/ai-ledger';
 import { parseAllowedLink } from '@/lib/source-policy';
 import { logAiCall } from '@/lib/ai-ledger';
@@ -30,8 +28,6 @@ export const maxDuration = 30;
 const BUDGET_MS = Number(process.env.EXTRACT_BUDGET_MS) || 26000;
 const MAX_QUERY_LEN = 160;
 const MAX_URL_LEN = 2048;
-const MAX_IMAGE_B64_CHARS = 7_000_000;
-const ALLOWED_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 const CACHE_VERSION = 7;
 
 const KNOWN_OFFICIAL_DOMAINS: Record<string, string> = {
@@ -516,30 +512,10 @@ function cleanYear(v: unknown): number | null {
   return Number.isInteger(n) && n > 1700 && n <= max ? n : null;
 }
 
-function parseImageInput(
-  imageBase64: unknown,
-  mimeType: unknown
-): { mime: string; data: string } | null {
-  if (typeof imageBase64 !== 'string' || !imageBase64) return null;
-  let mime = typeof mimeType === 'string' ? mimeType.toLowerCase() : 'image/jpeg';
-  let data = imageBase64;
-  const m = imageBase64.match(/^data:(image\/[a-z+.-]+);base64,/i);
-  if (m) {
-    mime = m[1].toLowerCase();
-    data = imageBase64.slice(m[0].length);
-  }
-  if (ALLOWED_IMAGE_MIME.indexOf(mime) === -1) mime = 'image/jpeg';
-  return data ? { mime, data } : null;
-}
-
-function hasAnyAiKey(): boolean {
-  return Boolean(
-    process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
-      process.env.GROQ_API_KEY
-  );
+// Unica chiave del motore scheda-da-link (lib/gemini-engine): nessun alias
+// GOOGLE_*/NEXT_PUBLIC_*/GROQ, che il motore non leggeva.
+function hasGeminiKey(): boolean {
+  return Boolean((process.env.GEMINI_API_KEY || '').trim());
 }
 
 function fail(message: string, status: number) {
@@ -621,19 +597,16 @@ export async function POST(req: Request) {
       rawQuery || [brandIn, nomeIn, concentrationIn].filter(Boolean).join(' ')
     ).trim();
 
-    if (typeof body.imageBase64 === 'string' && body.imageBase64.length > MAX_IMAGE_B64_CHARS) {
-      return fail('Immagine troppo grande. Riprova con una foto più leggera.', 413);
-    }
-    const image = parseImageInput(body.imageBase64, body.mimeType);
-
-    if (!urlInput && !image && searchTarget.length < 2) {
-      return fail('Fornisci un URL, una foto o il nome del profumo.', 400);
+    // Foto: superficie unica /api/identity (conferma umana). Qui solo
+    // nome da catalogo o link fonte ammessa; imageBase64 ignorato.
+    if (!urlInput && searchTarget.length < 2) {
+      return fail('Fornisci un URL o il nome del profumo.', 400);
     }
     if (urlInput && !(await isSafePublicUrl(urlInput))) {
       return fail('URL non valido o non consentito.', 400);
     }
 
-    const mode: string = urlInput ? 'url' : image ? 'foto' : 'nome';
+    const mode: string = urlInput ? 'url' : 'nome';
 
     const supabase = getSupabaseServer(auth.token);
     let dbRecord: DbRecord | null = null;
@@ -643,52 +616,6 @@ export async function POST(req: Request) {
     let allowedBrand: string | null = null;
     let pageText = '';
     const extractScanId = crypto.randomUUID();
-
-    // FOTO: identita' prima, scheda dopo. La foto non genera note:
-    // scheda solo da catalogo dopo lettura etichetta, con candidati e
-    // conferma umana nel draft (mai auto-add).
-    if (mode === 'foto' && image) {
-      const scanId = crypto.randomUUID();
-      let budgetReason = '';
-      const identityResult = await identifyPhoto(image, {
-        deadlineMs: 14000,
-        perCallMs: 7000,
-        beforeCall: async () => {
-          const b = await checkAiBudget(supabase, (auth as any).user?.id || 'utente', scanId);
-          budgetReason = b.reason || '';
-          return b.ok;
-        },
-      });
-      if (!identityResult.identity && budgetReason && identityResult.attempts.length === 0) {
-        return fail(budgetReason, 429);
-      }
-      for (const attempt of identityResult.attempts) {
-        await logAiCall(supabase, {
-          userId: (auth as any).user?.id || null, scanId, kind: 'identity-photo',
-          role: attempt.role, reason: attempt.reason, provider: attempt.provider,
-          model: attempt.model, ms: attempt.ms, ok: attempt.ok,
-          error: attempt.error || null, inputTokens: attempt.inputTokens, outputTokens: attempt.outputTokens,
-        });
-      }
-      const id = identityResult.identity;
-      const found = id?.nome_leggibile
-        ? await findCatalogCandidateResult(supabase, id.brand_leggibile || '', id.nome_leggibile, id.concentrazione_leggibile)
-        : { candidati: [], stato: 'nessuno' as const, motivoStato: 'Nome non letto: riprova o cerca a mano.' };
-      const candidati = found.candidati;
-      // Scheda solo dopo conferma umana del candidato (flusso Scanner:
-      // /api/identity -> scelta -> ricerca catalogo per nome).
-      // Qui nessuna scheda, nessuna nota, nessun auto-add.
-      return NextResponse.json({
-        identita: id,
-        candidati,
-        stato: found.stato,
-        motivoStato: found.motivoStato,
-        richiedeConferma: true,
-        autoAdd: false,
-        noteGenerateDallaFoto: false,
-        _modelUsed: 'foto-identita',
-      });
-    }
 
     // NOME: ricerca zero IA, deterministica su catalogo. Miss = dichiarato,
     // nessuna scheda generata, nessun grounding.
@@ -717,7 +644,7 @@ export async function POST(req: Request) {
     if (mode === 'url') {
       const allowed = parseAllowedLink(urlInput);
       if (!allowed.ok) return fail(allowed.reason, 422);
-      if (!hasAnyAiKey()) return fail('Configurazione server incompleta: nessuna chiave AI impostata.', 500);
+      if (!hasGeminiKey()) return fail('Configurazione server incompleta: GEMINI_API_KEY non impostata.', 500);
       officialUrl = allowed.sourceType === 'casa' ? sanitizeProductUrl(urlInput) : null;
       allowedBrand = allowed.brand;
 
@@ -876,9 +803,7 @@ Traduci in italiano le note del database senza alterarle e completa solo cio che
 
     if (!brand || !nome) {
       return fail(
-        mode === 'foto'
-          ? 'Non riesco a leggere Maison e nome dalla foto. Riprova con un’immagine più nitida o cerca per nome.'
-          : 'Non sono riuscito a identificare il profumo. Controlla Maison e nome, oppure prova con un link.',
+        'Non sono riuscito a identificare il profumo. Controlla Maison e nome, oppure prova con un link.',
         422
       );
     }

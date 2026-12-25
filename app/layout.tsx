@@ -2,7 +2,6 @@ import './globals.css';
 import type { Metadata } from 'next';
 import { Bricolage_Grotesque, Instrument_Serif } from 'next/font/google';
 import { AuraProvider } from '@/components/AuraProvider';
-import { Aura } from '@/components/Aura';
 import { BottomDock } from '@/components/BottomDock';
 import { ToastProvider } from '@/components/Toast';
 import { SpruzzoProvider } from '@/components/Spruzzo';
@@ -56,7 +55,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ToastProvider>
             <SpruzzoProvider>
               <SplashIntro />
-              <Aura />
+              {/* Fondo pulito: nessun effetto aura/glow. */}
+              <div aria-hidden="true" data-clean-background="true" className="pointer-events-none fixed inset-0 z-0 bg-[#140D1C]" />
               <div
                 style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
                 className="relative z-10 flex min-h-[100dvh] w-full flex-col pb-28"

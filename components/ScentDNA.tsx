@@ -1,70 +1,17 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import Link from 'next/link';
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlertTriangle, Fingerprint, Lightbulb, RefreshCw } from 'lucide-react';
+import { Fingerprint, Lightbulb } from 'lucide-react';
 import type { Indosso, Profumo } from '@/lib/supabase';
-import { apiFetch } from '@/lib/api-fetch';
 import {
   SCENT_AXES,
+  buildScentArchetype,
   computeScentDNA,
-  isScentArchetype,
-  type ScentArchetype,
   type ScentDNAResult,
 } from '@/lib/scent-dna';
 import { useAura } from './AuraProvider';
-
-/* ------------------------------------------------------------------ */
-/* Cache localStorage (24h)                                            */
-/* ------------------------------------------------------------------ */
-
-const CACHE_KEY = 'atelier_lg_scent_dna_v2';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 26000;
-
-interface CacheEntry {
-  savedAt: number;
-  signature: string;
-  data: ScentArchetype;
-}
-
-function readCache(signature: string): ScentArchetype | null {
-  try {
-    const raw = window.localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const entry = JSON.parse(raw) as Partial<CacheEntry> | null;
-    if (
-      !entry ||
-      typeof entry.savedAt !== 'number' ||
-      entry.signature !== signature ||
-      Date.now() - entry.savedAt > CACHE_TTL_MS ||
-      !isScentArchetype(entry.data)
-    ) {
-      return null;
-    }
-    return entry.data;
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(signature: string, data: ScentArchetype): void {
-  try {
-    const entry: CacheEntry = { savedAt: Date.now(), signature, data };
-    window.localStorage.setItem(CACHE_KEY, JSON.stringify(entry));
-  } catch {
-    /* storage pieno o non disponibile: il DNA resta comunque visibile */
-  }
-}
-
-function readErrorMessage(data: unknown): string | null {
-  if (data && typeof data === 'object') {
-    const err = (data as Record<string, unknown>).error;
-    if (typeof err === 'string' && err.trim()) return err;
-  }
-  return null;
-}
 
 /* ------------------------------------------------------------------ */
 /* Geometria del radar                                                 */
@@ -109,8 +56,6 @@ interface ScentDNAProps {
   loading?: boolean;
 }
 
-type Status = 'idle' | 'loading' | 'error';
-
 export function ScentDNA({ profumi, indossi, loading = false }: ScentDNAProps) {
   const { aura } = useAura();
   const prefersReducedMotion = useReducedMotion();
@@ -119,92 +64,13 @@ export function ScentDNA({ profumi, indossi, loading = false }: ScentDNAProps) {
     () => computeScentDNA(profumi, indossi),
     [profumi, indossi]
   );
-  const dnaRef = useRef<ScentDNAResult>(dna);
-  dnaRef.current = dna;
 
-  const [archetype, setArchetype] = useState<ScentArchetype | null>(null);
-  const [status, setStatus] = useState<Status>('idle');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const requestId = useRef(0);
-
-  const generate = useCallback(async (force: boolean) => {
-    const current = dnaRef.current;
-    if (current.isEmpty || !current.hasSignal) return;
-
-    if (!force) {
-      const cached = readCache(current.signature);
-      if (cached) {
-        requestId.current += 1;
-        setArchetype(cached);
-        setStatus('idle');
-        setErrorMessage(null);
-        return;
-      }
-    }
-
-    const id = ++requestId.current;
-    setStatus('loading');
-    setErrorMessage(null);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-    try {
-      const res = await apiFetch('/api/scent-dna', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          axes: current.rawPercent,
-          dominantFamilies: current.dominantFamilies,
-          topNotes: current.topNotes,
-        }),
-        signal: controller.signal,
-      });
-      const data: unknown = await res.json().catch(() => null);
-
-      if (!res.ok) {
-        throw new Error(readErrorMessage(data) ?? 'Servizio non disponibile. Riprova.');
-      }
-      if (!isScentArchetype(data)) {
-        throw new Error('Risposta non valida dal servizio. Riprova.');
-      }
-      if (id !== requestId.current) return;
-
-      setArchetype(data);
-      setStatus('idle');
-      // Il salvagente locale (AI non raggiungibile) non va memorizzato per 24 ore.
-      if (!(data as unknown as Record<string, unknown>)._fallback) {
-        writeCache(current.signature, data);
-      }
-    } catch (err) {
-      if (id !== requestId.current) return;
-      const aborted = err instanceof DOMException && err.name === 'AbortError';
-      setErrorMessage(
-        aborted
-          ? 'La richiesta ha impiegato troppo tempo. Riprova.'
-          : err instanceof Error
-          ? err.message
-          : 'Errore imprevisto. Riprova.'
-      );
-      setStatus('error');
-    } finally {
-      clearTimeout(timer);
-    }
-  }, []);
-
-  // Carica da cache o genera quando il profilo cambia in modo significativo
-  useEffect(() => {
-    if (loading || dna.isEmpty || !dna.hasSignal) return;
-    void generate(false);
-  }, [loading, dna.isEmpty, dna.hasSignal, dna.signature, generate]);
-
-  useEffect(() => {
-    return () => {
-      requestId.current += 1;
-    };
-  }, []);
-
-  const isGenerating = status === 'loading';
+  // Archetipo deterministico locale: nessun fetch, nessuna cache,
+  // nessun pulsante Rigenera (darebbe sempre lo stesso risultato).
+  const archetype = useMemo(
+    () => (dna.hasSignal ? buildScentArchetype(dna.rawPercent, dna.topNotes) : null),
+    [dna.hasSignal, dna.rawPercent, dna.topNotes]
+  );
 
   const polygon = useMemo(
     () => toPath(SCENT_AXES.map((axis, i) => pointAt(i, radiusFor(dna.radar[axis.key])))),
@@ -251,22 +117,6 @@ export function ScentDNA({ profumi, indossi, loading = false }: ScentDNAProps) {
         </span>
       </div>
 
-      {!dna.isEmpty && dna.hasSignal && (
-        <button
-          type="button"
-          onClick={() => void generate(true)}
-          disabled={isGenerating}
-          aria-label="Rigenera il profilo olfattivo"
-          title="Rigenera"
-          style={{ borderColor: `${aura.primary}45`, color: aura.primary }}
-          className="inline-flex items-center gap-1.5 rounded-full border bg-[#161024] px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider transition hover:bg-white/5 disabled:opacity-60"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin motion-reduce:animate-none' : ''}`}
-          />
-          <span>Rigenera</span>
-        </button>
-      )}
     </div>
   );
 
@@ -453,11 +303,9 @@ export function ScentDNA({ profumi, indossi, loading = false }: ScentDNAProps) {
             ) : (
               <span
                 style={{ textShadow: '0 2px 10px rgba(5,3,8,0.95)' }}
-                className={`font-mono text-[10px] uppercase tracking-[0.18em] text-[#F6EFE4]/80 ${
-                  isGenerating ? 'animate-pulse motion-reduce:animate-none' : ''
-                }`}
+                className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#F6EFE4]/80"
               >
-                {isGenerating ? 'Analisi…' : 'Profilo'}
+                Profilo
               </span>
             )}
           </div>
@@ -465,39 +313,12 @@ export function ScentDNA({ profumi, indossi, loading = false }: ScentDNAProps) {
 
         {/* Narrazione */}
         <div className="mt-5 space-y-4" aria-live="polite">
-          {archetype ? (
+          {archetype && (
             <p className="text-center text-[15px] leading-[1.85] text-[#F6EFE4]">
               {archetype.descrizione}
             </p>
-          ) : (
-            isGenerating && (
-              <div className="space-y-2.5 px-4">
-                <div className="aura-skeleton mx-auto h-3 w-full rounded-full" />
-                <div className="aura-skeleton mx-auto h-3 w-[92%] rounded-full" />
-                <div className="aura-skeleton mx-auto h-3 w-[70%] rounded-full" />
-              </div>
-            )
           )}
 
-          {status === 'error' && (
-            <div
-              role="alert"
-              className="flex flex-col items-start gap-3 rounded-2xl border border-red-400/30 bg-red-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="flex items-start gap-2.5 text-sm text-red-200">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{errorMessage ?? 'Non sono riuscito a leggere il tuo DNA olfattivo.'}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void generate(true)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-red-300/40 px-4 py-1.5 text-xs font-semibold text-red-100 transition hover:bg-red-500/15"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Riprova
-              </button>
-            </div>
-          )}
 
           {archetype && (
             <div className="flex justify-end">

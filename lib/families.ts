@@ -180,10 +180,6 @@ export function extractCanonicalFamilies(raw?: string | string[] | null): PureFa
   return found;
 }
 
-export function getFamilyDefinition(family: PureFamily): CanonicalFamilyDefinition {
-  return DEF_BY_FAMILY.get(family)!;
-}
-
 export function getAxisForFamily(family: PureFamily): ScentAxisKey {
   return DEF_BY_FAMILY.get(family)!.axis;
 }

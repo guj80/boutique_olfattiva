@@ -14,8 +14,10 @@ test('errore link inline, niente toast coprente per il link', () => {
 });
 
 test('Fragrantica/Parfumo mai ufficiali', () => {
-  assert.match(scanner, /non è fonte ufficiale per la verifica/);
+  // Copy essenziale: niente spiegazione lunga; il riferimento resta
+  // dichiarato personale e mai etichettato ufficiale.
   assert.match(scanner, /riferimento personale dichiarato/);
+  assert.doesNotMatch(scanner, /(Fragrantica|Parfumo)[^'\n]{0,40}fonte ufficiale/i);
 });
 
 test('segmented scorrevole, target 48px, reduced-motion', () => {

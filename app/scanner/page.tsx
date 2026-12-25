@@ -29,6 +29,7 @@ import { useToast } from '@/components/Toast';
 import { motion, useReducedMotion } from 'framer-motion';
 import { processBottleImage, uploadProcessedBottle } from '@/lib/bottle-pipeline';
 import { SegnalazioneErrore, ContestoSegnalazione } from '@/components/SegnalazioneErrore';
+import { schedaChecklist } from '@/lib/scanner-contract.mjs';
 
 type CatalogHit = {
   id: string | number;
@@ -70,6 +71,8 @@ type PhotoCandidate = {
   foto?: { url: string; fonte: string; fonteUrl: string; host: string; diritto: string; registrata_il: string } | null;
   brandDalCatalogo?: boolean;
   conflittoConcentrazione?: boolean;
+  provenienza?: { tipo: string; host: string | null; url: string | null } | null;
+  scheda?: { completa: boolean; salvabile: boolean; mancanti: string[]; noteStato: string };
 };
 
 type PhotoIdentity = {
@@ -373,7 +376,7 @@ export default function ScannerPage() {
   // Draft diretto dal candidato confermato: identita' e note verificate
   // in pagina non si perdono se extract torna vuoto o fallisce.
   function candidateDraft(candidate: PhotoCandidate): Partial<Profumo> {
-    return {brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:null,famiglia_olfattiva:null,naso:null,
+    return {brand:candidate.brand,nome:candidate.nome,concentrazione:candidate.concentrazione||null,formato_ml:photoIdentity?.formato_ml_leggibile||null,anno_lancio:candidate.anno||null,famiglia_olfattiva:null,naso:null,
       note_testa:textOrNull(candidate.note_testa),note_cuore:textOrNull(candidate.note_cuore),note_fondo:textOrNull(candidate.note_fondo),
       note_olfattive:textOrNull(candidate.note)||[candidate.note_testa,candidate.note_cuore,candidate.note_fondo].filter(Boolean).join(', ')||null,
       descrizione_ai:'',prezzo_stimato_euro:null,stagione_ideale:null,occasione_ideale:null,voto_longevita:null,voto_scia:null,voto_proiezione:null,voto_complessita:null,url_foto_vetrina:candidate.foto?.url||null,note_mouche:'',note_pelle:''};
@@ -613,34 +616,35 @@ export default function ScannerPage() {
   async function confirmCandidate(candidate: PhotoCandidate) {
     setConfirmingCandidateId(candidate.id);
     try {
-      if (candidate.source==='web'&&candidate.url&&(candidate.sourceType==='casa'||candidate.sourceType==='rivenditore')) {
-        // Fuori catalogo da fonte ammessa: scheda dalla pagina, gate esistente.
+      const links={official:candidate.sourceType==='casa'?candidate.url||null:null,
+        parfumo:candidate.host?.includes('parfumo')?candidate.url||null:null,
+        fragrantica:candidate.host?.includes('fragrantica')?candidate.url||null:null};
+      if (candidateHasNotes(candidate)) {
+        // Note già verificate nel candidato (catalogo+web o pagina link):
+        // scheda diretta, nessuna extract IA e nessuna bozza staging
+        // parallela. Un solo esito: il salvataggio confermato sotto.
+        setDraft(candidateDraft(candidate));
+        setSourceLinks(links);
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource(candidate.sourceType==='riferimento-personale'
+          ? 'bozza da verificare · riferimento personale dichiarato'
+          : candidate.provenienza?.host
+            ? `note da ${candidate.provenienza.host} · da confermare`
+            : 'Da confermare');
+        showToast('Scheda pronta da verificare.');
+      } else if (candidate.url && (candidate.sourceType==='casa'||candidate.sourceType==='rivenditore')) {
+        // Senza note ma con pagina fonte: extract da quella URL, non per nome.
         await runExtraction({url:candidate.url,confermaCandidato:true},{keepPhotoCandidates:true,candidate});
-      } else if (candidate.source==='web' && candidate.sourceType==='riferimento-personale' && candidate.url && identityMode==='url') {
-        const res=await apiFetch('/api/import-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:candidate.url,conferma:true})});
-        const data=await res.json().catch(()=>null);
-        if(!res.ok && res.status!==409) throw new Error(data?.error||'Salvataggio bozza non riuscito.');
-        setDraft(candidateDraft(candidate));
-        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url:null});
-        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
-        setModelSource('bozza da verificare salvata · riferimento personale');
-        showToast(res.status===409?'Già presente: nessun duplicato. Scheda pronta da verificare.':'Bozza salvata da verificare, con note/foto e provenienza.');
-      } else if (candidate.source==='web') {
-        // Riferimento personale: anteprima già completa note/foto, bozza
-        // da verificare, diritti uso personale/quarantena multiutente.
-        setDraft(candidateDraft(candidate));
-        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url||null:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url||null:null});
-        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
-        setModelSource('bozza da verificare · riferimento personale dichiarato');
-        showToast('Bozza pronta: note e foto con provenienza, verifica prima di salvare.');
-      } else if (candidateHasNotes(candidate) || candidate.foto) {
-        setDraft(candidateDraft(candidate));
-        setSourceLinks({official:null,parfumo:candidate.host?.includes('parfumo')?candidate.url||null:null,fragrantica:candidate.host?.includes('fragrantica')?candidate.url||null:null});
-        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
-        setModelSource('Da confermare');
-        showToast('Scheda da completare.');
       } else {
-        await runExtraction({brand:candidate.brand,nome:candidate.nome,concentration:candidate.concentrazione||'',fromCatalogPick:true,confermaCandidato:true},{keepPhotoCandidates:true,candidate});
+        // Candidato catalogo/riferimento senza note: niente giro a vuoto
+        // extract-per-nome (solo catalogo, miss 422 sulla stessa riga).
+        // Scheda con mancanti dichiarati; il gate note blocca il
+        // salvataggio finché le note non arrivano o le scrivi tu.
+        setDraft(candidateDraft(candidate));
+        setSourceLinks(links);
+        setPhotoCandidates(null); setPhotoIdentity(null); setIdentityState(null);
+        setModelSource('Note mancanti — da verificare');
+        showToast('Note mancanti: completala prima di salvare.', 'error');
       }
     } finally { setConfirmingCandidateId(null); }
   }
@@ -732,6 +736,12 @@ export default function ScannerPage() {
       showToast('Assicurati che Maison e Nome siano compilati.', 'error');
       return;
     }
+    // Gate note del contratto unico: senza note niente Collezione/Radar.
+    const checklist = schedaChecklist(draft);
+    if (!checklist.salvabile) {
+      showToast(checklist.gateNote.motivo, 'error');
+      return;
+    }
 
     setSavingTarget(destination);
     try {
@@ -769,6 +779,7 @@ export default function ScannerPage() {
         descrizione_ai: '',
         prezzo_stimato_euro: textOrNull(draft.prezzo_stimato_euro),
         formato_ml: numOrNull(draft.formato_ml),
+        anno_lancio: numOrNull(draft.anno_lancio),
         stagione_ideale: textOrNull(draft.stagione_ideale),
         occasione_ideale: textOrNull(draft.occasione_ideale),
         voto_longevita: numOrNull(draft.voto_longevita),
@@ -880,6 +891,7 @@ export default function ScannerPage() {
   }
 
   const draftPreviewImg = processedPreview || draft?.url_foto_vetrina || null;
+  const draftChecklist = draft ? schedaChecklist(draft) : null;
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 sm:px-8 py-8 pb-36">
@@ -1216,6 +1228,8 @@ export default function ScannerPage() {
                       )
                     )}
                     {(c.differenze||[]).filter(d=>!/note verificate da|Note mancanti/.test(d)).map(d=><p key={d} className="text-[11px] text-amber-200/90">{d}</p>)}
+                    {c.scheda&&c.scheda.mancanti.length>0&&<p className="text-[11px] text-amber-200/90">Mancanti: {c.scheda.mancanti.join(', ')}</p>}
+                    {c.provenienza?.host&&<p className="text-[11px] text-[#B8A9C9]">Provenienza: {c.provenienza.tipo} · {c.provenienza.host}</p>}
                   </div>
                   <button type="button" disabled={extracting||confirmingCandidateId!==null} onClick={()=>void confirmCandidate(c)} style={{backgroundColor:aura.primary}} className="min-h-11 shrink-0 rounded-full px-4 text-xs font-bold text-[#140D1C] disabled:opacity-50">{confirmingCandidateId===c.id?'Attendi':'Conferma'}</button>
                 </li>))}
@@ -1271,6 +1285,14 @@ export default function ScannerPage() {
               <span>Isola flacone</span>
             </button>
           </div>
+
+          {draftChecklist && !draftChecklist.completa && (
+            <div className="rounded-2xl border border-amber-300/30 bg-[#140D1C]/85 px-4 py-2.5 text-xs text-amber-100" role="status">
+              {draftChecklist.salvabile
+                ? `Scheda salvabile, mancanti dichiarati: ${draftChecklist.mancanti.join(', ')}.`
+                : `Non salvabile ancora: ${draftChecklist.gateNote.motivo} Mancanti: ${draftChecklist.mancanti.join(', ')}.`}
+            </div>
+          )}
 
           {sourceLinks.official && (
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#140D1C]/85 px-4 py-2.5">
